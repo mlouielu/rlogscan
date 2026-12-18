@@ -20,13 +20,13 @@ Each segment's CAN frames and DBC selection are kept after the first read; decod
 edit is never served stale. meta records the segments, their start times, the message, the DBCs used (name, file,
 sha256, why), the platforms and flags, the opendbc commit and the reader's cereal hash.
 """
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import numpy as np
 
 from rlogscan.dbcs import Selection, Source, select
-from rlogscan.decode import decode, find_message, load_dbc
+from rlogscan.decode import decode, find_message, parse_dbc
 from rlogscan.reader import BUILT_CEREAL_HASH, Frames, Log
 from rlogscan.table import Table
 
@@ -89,7 +89,10 @@ def _definition(m) -> tuple:
 
 
 def _load_source(source: Source):
-  return load_dbc(source.name if source.file.startswith("generated:") else source.file)
+  """the source's DBC as it is now, and the source with the hash of the text parsed: a DBC edited since the
+  segment's selection is decoded, and recorded, as edited"""
+  dbc, sha256 = parse_dbc(source.name if source.file.startswith("generated:") else source.file)
+  return dbc, replace(source, sha256=sha256)
 
 
 class Route:
@@ -112,7 +115,7 @@ class Route:
         for source in seg.selection.for_src(s):
           if dbc is not None and dbc not in (source.name, Path(source.name).stem):
             continue
-          d = _load_source(source)
+          d, source = _load_source(source)
           try:
             found.append((i, s, source, d, find_message(d, message)))
           except KeyError:

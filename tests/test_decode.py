@@ -139,6 +139,16 @@ def test_signal_past_its_message_warns_once(tmp_path):
   assert layout_problems(dbc) == ["SHORT.OVER reaches byte 2 of the 2-byte message"]
 
 
+def test_an_edited_dbc_is_parsed_again(tmp_path):
+  path = tmp_path / "edited.dbc"
+  path.write_text('BO_ 100 MSG: 8 XXX\n SG_ SIG : 7|8@0+ (1,0) [0|255] "" XXX\n')
+  first = load_dbc(path)
+  assert load_dbc(path) is first  # unchanged text: the same parse
+  path.write_text('BO_ 100 MSG: 8 XXX\n SG_ SIG : 7|8@0+ (2,0) [0|510] "" XXX\n')
+  assert load_dbc(path).name_to_msg["MSG"].sigs["SIG"].factor == 2.0
+  assert first.name_to_msg["MSG"].sigs["SIG"].factor == 1.0
+
+
 def test_layout_problems_in_opendbc():
   assert layout_problems(load_dbc("mazda_2017")) == ["HVAC.NEW_SIGNAL_4 reaches byte 8 of the 8-byte message"]
   assert layout_problems(load_dbc("toyota_nodsu_pt_generated")) == []

@@ -106,6 +106,22 @@ def test_identical_definitions_decode_once(route, tmp_path):
   np.testing.assert_array_equal(both["STEER_TORQUE_DRIVER"], only["STEER_TORQUE_DRIVER"])
 
 
+def test_a_dbc_edited_after_selection_is_decoded_and_recorded_as_edited(route, tmp_path):
+  env.use_openpilot()
+  from opendbc import get_generated_dbcs
+  path = tmp_path / "pt.dbc"
+  text = get_generated_dbcs()[PT]
+  path.write_text(text)
+  r = Route([route.segments[0].path], dbc={0: [str(path)]})
+  before = r.msg("STEER_TORQUE_SENSOR", src=0)  # the segment's selection is made, and kept, here
+  scaled = text.replace(" SG_ STEER_TORQUE_DRIVER : 15|16@0- (1,0)", " SG_ STEER_TORQUE_DRIVER : 15|16@0- (2,0)")
+  assert scaled != text
+  path.write_text(scaled)
+  after = r.msg("STEER_TORQUE_SENSOR", src=0)
+  np.testing.assert_array_equal(after["STEER_TORQUE_DRIVER"], 2 * before["STEER_TORQUE_DRIVER"])
+  assert after.meta["dbc"][0]["sha256"] != before.meta["dbc"][0]["sha256"]
+
+
 def test_unknown_message_fails(route):
   with pytest.raises(KeyError):
     route.msg("NOT_A_MESSAGE")
