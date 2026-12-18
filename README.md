@@ -5,7 +5,7 @@ by name, over your own routes and [commaCarSegments](https://huggingface.co/data
 
 Status: routes, with CAN decoded through each segment's DBCs (chosen from the log, or overridden) and any openpilot
 event, as tables with where / runs; a platform's commaCarSegments mapped in parallel and checked message by message;
-underneath, the reader (Cap'n Proto C++ with cereal's schema compiled in) and the decoder. The CLI comes next.
+underneath, the reader (Cap'n Proto C++ with cereal's schema compiled in) and the decoder; and a CLI for all of it.
 
 ## Setup
 
@@ -28,7 +28,27 @@ uv sync
 Rebuild after cereal changes: the reader warns on import when the cereal it was built from differs from the
 checkout's, and `rlogscan info` exits 1.
 
-## Use
+## Command line
+
+```sh
+R=logs/00000001--abcdef0123              # a route: <dir>/<route>, a CCS route directory, or one rlog
+rlogscan dump  $R --msg CRZ_INFO --src 0 --where "STOPPING == 1" --signal ACCEL_CMD --out stops.csv
+rlogscan dump  $R --event carState --field vEgo --field aEgo
+rlogscan runs  $R --msg CRZ_INFO --src 0 --where "STOPPING == 1"      # each stop: segment, start in it, duration
+rlogscan check $R --msg CRZ_INFO --src 0                               # Markdown: rates, ranges, values
+
+export RLOGSCAN_CCS=/data/ccs                                          # or --root: where CCS segments go
+rlogscan check   ccs:MAZDA_CX5_2022 --msg CRZ_INFO --src 0             # every segment; --n 200 --seed 0 to sample
+rlogscan check   ccs:MAZDA_CX5_2022,MAZDA_CX9_2021 --msg CRZ_CTRL --segment <dongle/route/seg>
+rlogscan compare ccs:MAZDA_CX5_2022 --msg 0x361 --src 0 --dbc mazda_2017 --dbc mazda_radar
+rlogscan compare $R --msg 0x361 --src 0 --dbc mazda_2017 --dbc mazda_radar   # the frames side by side, CSV
+rlogscan dump    $R --msg CRZ_INFO --dbc pt=findings.dbc                     # overrides: role=path or bus=name
+```
+
+`dump`, `runs` and a route's `compare` write CSV, `check` and a CCS `compare` Markdown; `rlogscan <command> --help`
+for the rest.
+
+## Python
 
 A route, its segments in the device layout (`<route>--<n>/rlog.zst`) or the CCS one (`<route>/<n>/rlog.zst`):
 
