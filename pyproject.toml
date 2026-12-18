@@ -41,6 +41,9 @@ testpaths = ["tests"]
 indent-width = 2
 line-length = 120
 
+[tool.ruff.lint]
+extend-select = ["E501"]  # the line length, which the default rules leave unchecked
+
 [dependency-groups]
 # requests: openpilot's LogReader, the tests' reference, imports it
 test = [

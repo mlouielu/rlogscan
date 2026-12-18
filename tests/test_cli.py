@@ -1,0 +1,116 @@
+"""The CLI on CCS segments: each command's output against the Python API's, and its errors."""
+import csv
+import io
+
+import numpy as np
+import pytest
+from click.testing import CliRunner
+
+from rlogscan import ccs
+from rlogscan.carsegments import CarSegments, check_segments
+from rlogscan.cli import main, parse_dbc, parse_message, parse_path
+from rlogscan.reader import ALL
+from rlogscan.route import Route
+
+ROUTE = "4abab22322be1c0a/2025-06-08--15-31-05"
+SEGMENTS = [f"{ROUTE}/{n}" for n in (11, 12, 13)]
+MAZDA = "8a9dac95d24c4e8d/2025-04-15--07-27-00/2"
+
+
+@pytest.fixture(scope="module")
+def route_dir():
+  assert ccs.download(SEGMENTS + [MAZDA])[1] == {}
+  return str(ccs.cache_root() / "segments" / ROUTE)
+
+
+def run(*args, code=0):
+  result = CliRunner().invoke(main, [str(a) for a in args])
+  assert result.exit_code == code, result.output
+  return result
+
+
+def rows(result):
+  return list(csv.DictReader(io.StringIO(result.stdout)))
+
+
+def test_parse_arguments():
+  assert parse_message("0x361") == 0x361 and parse_message("865") == 865 and parse_message("CRZ_INFO") == "CRZ_INFO"
+  assert parse_dbc(["pt=a.dbc", "mazda_radar"]) == ({"pt": ["a.dbc"]}, ["mazda_radar"])
+  assert parse_dbc(["0=a", "0=b", "2=c"]) == ({0: ["a", "b"], 2: ["c"]}, [])
+  assert parse_dbc([]) == (None, [])
+  assert parse_path("*") == [ALL] and parse_path("a/b[1]") == ["a", ("b", 1)] and parse_path(None) == []
+
+
+def test_dump(route_dir):
+  out = rows(run("dump", route_dir, "--msg", "STEER_TORQUE_SENSOR", "--src", 0))
+  tab = Route(route_dir).msg("STEER_TORQUE_SENSOR", src=0)
+  assert len(out) == len(tab) and [r["segment"] for r in out[:1]] == [SEGMENTS[0]] and out[-1]["segment"] == SEGMENTS[2]
+  assert list(out[0]) == ["segment", *[k for k in tab.names if k not in ("segment", "_row")]]
+  np.testing.assert_allclose([float(r["STEER_TORQUE_DRIVER"]) for r in out], tab["STEER_TORQUE_DRIVER"])
+  assert {r["checksum_ok"] for r in out} == {"1"}
+
+
+def test_dump_where_and_signals(route_dir, tmp_path):
+  out_file = tmp_path / "out.csv"
+  run("dump", route_dir, "--msg", "STEER_TORQUE_SENSOR", "--src", 0, "--where", "STEER_TORQUE_DRIVER > 100",
+      "--signal", "STEER_TORQUE_DRIVER", "--out", out_file)
+  out = list(csv.DictReader(out_file.open()))
+  assert out and list(out[0]) == ["segment", "t", "src", "STEER_TORQUE_DRIVER"]
+  assert all(float(r["STEER_TORQUE_DRIVER"]) > 100 for r in out)
+  run("dump", route_dir, "--msg", "STEER_TORQUE_SENSOR", "--signal", "NOPE", code=2)
+
+
+def test_dump_event(route_dir):
+  out = rows(run("dump", route_dir, "--event", "pandaStates", "--path", "*", "--field", "voltage"))
+  tab = Route(route_dir).event("pandaStates", ["voltage"], path=[ALL])
+  assert len(out) == len(tab) and list(out[0]) == ["segment", "t", "voltage"]
+
+
+def test_runs(route_dir):
+  out = rows(run("runs", route_dir, "--msg", "STEERING_LKA", "--where", "t > 0"))
+  runs = Route(route_dir).msg("STEERING_LKA").where("t > 0").runs()
+  assert len(out) == len(runs) and [int(r["rows"]) for r in out] == runs["rows"].tolist()
+  assert list(out[0]) == ["segment", "src", "start", "end", "duration", "rows", "start_in_segment"]
+
+
+def test_check_a_route_and_ccs_segments(route_dir):
+  out = run("check", route_dir, "--msg", "STEER_TORQUE_SENSOR", "--src", 0).stdout
+  assert out.strip() == check_segments(Route(route_dir).segments, "STEER_TORQUE_SENSOR", 0).markdown()
+  args = [a for s in SEGMENTS for a in ("--segment", s)]
+  out = run("check", "ccs:TOYOTA_RAV4_TSS2", *args, "--msg", "STEER_TORQUE_SENSOR", "--src", 0).stdout
+  chk = CarSegments("TOYOTA_RAV4_TSS2", segments=SEGMENTS).check("STEER_TORQUE_SENSOR", 0)
+  assert out.strip() == chk.markdown() and "3 of 3 segments, 9000 frames" in out
+
+
+def test_compare(route_dir):
+  mazda = ccs.local_path(MAZDA)
+  out = rows(run("compare", mazda, "--msg", "0x361", "--src", 0, "--dbc", "mazda_2017", "--dbc", "mazda_radar"))
+  a = Route([mazda]).msg(0x361, 0, "mazda_2017")
+  b = Route([mazda]).msg(0x361, 0, "mazda_radar")
+  assert len(out) == len(a) == len(b)
+  assert "mazda_2017:DISTANCE_LEAD" in out[0] and "mazda_radar:DIST_OBJ" in out[0]
+  np.testing.assert_allclose([float(r["mazda_radar:DIST_OBJ"]) for r in out], b["DIST_OBJ"])
+  out = run("compare", "ccs:MAZDA_CX5_2022", "--segment", MAZDA, "--msg", "0x361", "--src", 0,
+            "--dbc", "mazda_2017", "--dbc", "mazda_radar").stdout
+  assert "### through mazda_2017\n\n**RADAR_DISTANCE**" in out
+  assert "### through mazda_radar\n\n**RADAR_TRACK_361**" in out
+
+
+def test_errors(route_dir):
+  mazda = ccs.local_path(MAZDA)
+  assert "Error: no selected DBC defines 'NOPE'" in run("dump", route_dir, "--msg", "NOPE", code=1).output
+  assert "by role or by bus, not both" in run("dump", route_dir, "--msg", "X", "--dbc", "0=a", "--dbc", "pt=b",
+                                              code=2).output
+  assert "are for ccs: targets" in run("dump", route_dir, "--msg", "X", "--n", 3, code=2).output
+  assert "give --msg or --event" in run("dump", route_dir, code=2).output
+  assert "name the two DBCs" in run("compare", mazda, "--msg", "0x361", "--dbc", "mazda_2017", code=2).output
+  result = run("check", mazda, "--msg", "0x361", code=1)
+  assert "0x361 is defined differently" in result.stderr and "no segment could be checked: 1 failed" in result.stderr
+
+
+def test_warnings_are_one_line(tmp_path):
+  dbc = tmp_path / "cli_layout.dbc"
+  dbc.write_text('BO_ 100 SHORT: 2 XXX\n SG_ OVER : 15|16@0+ (1,0) [0|65535] "" XXX\n')
+  result = run("dump", ccs.local_path(MAZDA), "--msg", "SHORT", "--dbc", f"0={dbc}")
+  assert "warning: DBC cli_layout: SHORT.OVER reaches byte 2 of the 2-byte message\n" in result.stderr
+  assert "_load_source" not in result.stderr and result.stdout.startswith("segment,t,src,OVER")

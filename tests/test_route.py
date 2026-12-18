@@ -79,7 +79,8 @@ def test_runs_over_a_route(route):
 
 def test_an_address_two_dbcs_define_differently_needs_dbc():
   r = Route([ccs.fetch(MAZDA)])
-  with pytest.raises(ValueError, match="RADAR_DISTANCE in mazda_2017, RADAR_TRACK_361 in mazda_radar"):
+  with pytest.raises(ValueError, match=r"0x361 is defined differently by several DBCs "
+                                       r"\(RADAR_DISTANCE in mazda_2017, RADAR_TRACK_361 in mazda_radar\)"):
     r.msg(0x361, src=0)
   tab = r.msg(0x361, src=0, dbc="mazda_radar")
   msg = load_dbc("mazda_radar").addr_to_msg[0x361]

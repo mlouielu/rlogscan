@@ -63,7 +63,8 @@ def test_check_agrees_with_route(rav4):
     assert chk.signals["values"][i] == (values.tolist() if len(values) <= MAX_VALUES else None), name
   assert [d["name"] for d in chk.meta["dbc"]] == ["toyota_nodsu_pt_generated"] and chk.meta["segments"] == SEGMENTS
   md = chk.markdown()
-  assert md.startswith("**STEER_TORQUE_SENSOR** on TOYOTA_RAV4_TSS2: 3 of 3 segments") and "| STEER_TORQUE_DRIVER |" in md
+  assert md.startswith("**STEER_TORQUE_SENSOR** on TOYOTA_RAV4_TSS2: 3 of 3 segments")
+  assert "| STEER_TORQUE_DRIVER |" in md
 
 
 def test_check_of_an_unknown_message_reports_errors(rav4):

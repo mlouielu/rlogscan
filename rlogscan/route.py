@@ -47,7 +47,8 @@ def find_segments(where) -> list[Path]:
     return [p]
   if p.is_dir() and (numbered := [d for d in p.iterdir() if d.name.isdigit() and (d / "rlog.zst").is_file()]):
     return [d / "rlog.zst" for d in sorted(numbered, key=lambda d: int(d.name))]
-  dirs = [d for d in p.parent.glob(f"{p.name}--*") if d.name.rsplit("--", 1)[1].isdigit() and (d / "rlog.zst").is_file()]
+  dirs = [d for d in p.parent.glob(f"{p.name}--*")
+          if d.name.rsplit("--", 1)[1].isdigit() and (d / "rlog.zst").is_file()]
   if dirs:
     return [d / "rlog.zst" for d in sorted(dirs, key=lambda d: int(d.name.rsplit("--", 1)[1]))]
   raise FileNotFoundError(f"no segments for {where}: neither <route>--<n>/rlog.zst nor <route>/<n>/rlog.zst")
@@ -80,6 +81,11 @@ class Segment:
   @property
   def start(self) -> float:
     return self._load()[2]
+
+
+def _label(message: str | int) -> str:
+  """a message as asked for: its name, or its address in hex"""
+  return hex(message) if isinstance(message, int) else repr(message)
 
 
 def _definition(m) -> tuple:
@@ -121,14 +127,14 @@ class Route:
           except KeyError:
             continue
     if not found:
-      raise KeyError(f"no selected DBC defines {message!r}" + (f" on src {src}" if src is not None else "")
+      raise KeyError(f"no selected DBC defines {_label(message)}" + (f" on src {src}" if src is not None else "")
                      + (f" in {dbc}" if dbc else ""))
     # a definition without signals (a placeholder, as mazda_radar's CRZ_INFO) doesn't count next to a real one
     if any(m.sigs for *_, m in found):
       found = [f for f in found if f[4].sigs]
     if len({_definition(m) for *_, m in found}) > 1:
       defs = ", ".join(sorted({f"{m.name} in {source.name}" for _, _, source, _, m in found}))
-      raise ValueError(f"{message!r} is defined differently by several DBCs ({defs}): pick one with dbc=")
+      raise ValueError(f"{_label(message)} is defined differently by several DBCs ({defs}): pick one with dbc=")
     # identical definitions in several DBCs on one src: each frame decoded once, from the first
     first: dict[tuple[int, int], Source] = {}
     for i, s, source, _, _ in found:
