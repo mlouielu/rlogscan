@@ -15,6 +15,9 @@ dependencies = [
   "numpy >= 2.0",
   # opendbc imports it; 2.3 is the first whose capnproto has an O_PATH fallback (2.1 aborts in sandboxes)
   "pycapnp >= 2.3",
+  # with pycapnp, opendbc's own runtime dependencies: rlogscan runs its car ports from the checkout
+  "pycryptodome",
+  "tqdm",
   "zstandard",
 ]
 
@@ -39,9 +42,8 @@ indent-width = 2
 line-length = 120
 
 [dependency-groups]
-# requests, tqdm: openpilot's LogReader, the tests' reference, imports them
+# requests: openpilot's LogReader, the tests' reference, imports it
 test = [
   "pytest",
   "requests",
-  "tqdm",
 ]
