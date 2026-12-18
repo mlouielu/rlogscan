@@ -1,7 +1,5 @@
 """Test data: public commaCarSegments segments only, fetched once into the CCS cache (rlogscan.ccs). LogReader, the
 correctness reference, comes from the openpilot checkout; it needs a pycapnp that loads cereal (see README)."""
-import sys
-
 import pytest
 
 from rlogscan import ccs, env
@@ -14,9 +12,7 @@ SEGMENTS = [
 
 
 def _logreader():
-  root = str(env.openpilot_root())
-  if root not in sys.path:
-    sys.path.append(root)
+  env.use_openpilot()
   from openpilot.tools.lib.logreader import LogReader
   return LogReader
 

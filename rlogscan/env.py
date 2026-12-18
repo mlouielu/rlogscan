@@ -6,6 +6,7 @@ cereal_hash() fingerprints the generated C++ so a reader built from another sche
 import hashlib
 import os
 import subprocess
+import sys
 from functools import cache
 from pathlib import Path
 
@@ -38,6 +39,13 @@ def cereal_gen() -> Path:
 
 def opendbc_root() -> Path:
   return openpilot_root() / "opendbc_repo"
+
+
+def use_openpilot() -> None:
+  """make the checkout's `openpilot` and `opendbc` packages importable (appended, so installed ones win)"""
+  for p in (str(openpilot_root()), str(opendbc_root())):
+    if p not in sys.path:
+      sys.path.append(p)
 
 
 def cereal_sources() -> list[Path]:

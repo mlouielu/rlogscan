@@ -8,7 +8,6 @@ The cache has the CCS repo's own layout, <root>/segments/<dongle>/<route>/<segme
 copy of it works as root. root: the argument, else RLOGSCAN_CCS, else ~/.cache/rlogscan/ccs.
 """
 import os
-import sys
 from functools import cache
 from pathlib import Path
 
@@ -16,9 +15,7 @@ from rlogscan import env
 
 
 def _ccs():
-  root = str(env.openpilot_root())
-  if root not in sys.path:
-    sys.path.append(root)
+  env.use_openpilot()
   from openpilot.tools.lib import comma_car_segments
   return comma_car_segments
 
