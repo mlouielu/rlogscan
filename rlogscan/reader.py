@@ -72,13 +72,16 @@ class Log:
   def __init__(self, path=None, raw=None):
     self.raw = raw if raw is not None else decompress(path)
 
-  def get(self, event, fields, path=(), rows_per_event=1):
+  def _rows(self, path, rows_per_event):
+    """the path as the native side spells it, and a row capacity enough for it"""
     if list(path) == [ALL]:
-      path_s = "*"
-    else:
-      path_s = "/".join(s if isinstance(s, str) else f"{s[0]}[{s[1]}]" for s in path)
+      return "*", len(self.raw) // 16
+    path_s = "/".join(s if isinstance(s, str) else f"{s[0]}[{s[1]}]" for s in path)
+    return path_s, len(self.raw) // 24 * rows_per_event
+
+  def get(self, event, fields, path=(), rows_per_event=1):
+    path_s, capacity = self._rows(path, rows_per_event)
     fields_s = ",".join(f if isinstance(f, str) else f"{f[0]}[{f[1]}]" for f in fields)
-    capacity = len(self.raw) // 16 if path_s == "*" else len(self.raw) // 24 * rows_per_event
     times = np.empty(capacity, np.uint64)
     out = np.empty((capacity, len(fields)), np.float64)
     used = ct.c_size_t()

@@ -118,6 +118,83 @@ struct Spec {
   long elem;  // -1 the value itself, >= 0 that element of a list, -3 the list's length
 };
 
+// An Event member and a path in it, resolved against the schema once
+struct Path {
+  capnp::StructSchema::Field member;
+  uint16_t which;
+  bool member_all;  // "*": every element of the member, itself a list
+  std::vector<Step> steps;
+  capnp::StructSchema leaf;  // the struct the path ends at
+};
+
+// path: '/'-separated "name" (a struct field), "name[i]" (element i of a List(struct) field) or "*" (every element;
+// the event member itself if it is the only step)
+Path resolve(const char *event, const char *path) {
+  KJ_IF_MAYBE(member, capnp::Schema::from<cereal::Event>().findFieldByName(event)) {
+    std::vector<Step> steps;
+    capnp::Type type = member->getType();
+    bool member_all = false;
+    for (auto &s : split(path, '/')) {
+      if (s == "*") {
+        KJ_REQUIRE(steps.empty() && type.isList(), "'*' is for an event that is a list", event);
+        member_all = true;
+        type = type.asList().getElementType();
+        continue;
+      }
+      KJ_REQUIRE(type.isStruct(), "path step on a non-struct", s);
+      auto [name, elem] = indexed(s);
+      auto f = type.asStruct().getFieldByName(name);
+      type = f.getType();
+      if (elem >= 0) {
+        KJ_REQUIRE(type.isList(), "index on a non-list", s);
+        type = type.asList().getElementType();
+      }
+      steps.push_back({f, elem});
+    }
+    KJ_REQUIRE(type.isStruct(), "the path must end at a struct", path);
+    return {*member, member->getProto().getDiscriminantValue(), member_all, std::move(steps), type.asStruct()};
+  }
+  KJ_FAIL_REQUIRE("no Event member", event);
+}
+
+// row(t, s) for every event whose union member is p's (with "*", for every element of it): s the struct the path
+// leads to, nullptr where the path isn't there (a missing struct, an element past the end, an empty list)
+template <typename F>
+void each_row(const unsigned char *buf, size_t bytes, const Path &p, F &&row) {
+  each_event(buf, bytes, [&](cereal::Event::Reader ev) {
+    if (static_cast<uint16_t>(ev.which()) != p.which) return;
+    uint64_t t = ev.getLogMonoTime();
+    capnp::DynamicStruct::Reader top = capnp::toDynamic(ev);
+    if (p.member_all) {
+      auto list = top.get(p.member).as<capnp::DynamicList>();
+      if (list.size() == 0) row(t, nullptr);
+      for (auto e : list) {
+        auto s = e.as<capnp::DynamicStruct>();
+        row(t, &s);
+      }
+      return;
+    }
+    auto cur = top.get(p.member).as<capnp::DynamicStruct>();
+    for (auto &st : p.steps) {
+      if (!cur.has(st.field)) {
+        row(t, nullptr);
+        return;
+      }
+      if (st.elem < 0) {
+        cur = cur.get(st.field).as<capnp::DynamicStruct>();
+      } else {
+        auto list = cur.get(st.field).as<capnp::DynamicList>();
+        if (static_cast<size_t>(st.elem) >= list.size()) {
+          row(t, nullptr);
+          return;
+        }
+        cur = list[st.elem].as<capnp::DynamicStruct>();
+      }
+    }
+    row(t, &cur);
+  });
+}
+
 }  // namespace
 
 extern "C" {
@@ -193,106 +270,41 @@ const char *rlog_picked(const unsigned char *buf, size_t bytes, size_t capacity,
 }
 
 // One row per event whose union member is `event` (or, with a last step "*", per element of a list), its columns
-// `fields` of the struct `path` leads to. path: '/'-separated "name" (a struct field), "name[i]" (element i of a
-// List(struct) field) or "*" (every element; the event member itself if it is the only step). fields: ','-separated
-// "name" (a number, bool or enum), "name[i]" (element i of a list of numbers) or "name[len]". A path that isn't
-// there gives a row of NaN
+// `fields` of the struct `path` leads to (path: see resolve). fields: ','-separated "name" (a number, bool or enum),
+// "name[i]" (element i of a list of numbers) or "name[len]". A path that isn't there gives a row of NaN
 const char *rlog_fields(const unsigned char *buf, size_t bytes, const char *event, const char *path,
                         const char *fields, size_t capacity, uint64_t *times, double *out, size_t *used) {
   size_t n = 0;
   try {
-    auto event_schema = capnp::Schema::from<cereal::Event>();
-    KJ_IF_MAYBE(member, event_schema.findFieldByName(event)) {
-      auto member_field = *member;
-      uint16_t which = member_field.getProto().getDiscriminantValue();
-
-      // resolve the path and the fields against the schema once
-      std::vector<Step> steps;
-      capnp::Type type = member_field.getType();
-      bool member_all = false;
-      for (auto &s : split(path, '/')) {
-        if (s == "*") {
-          KJ_REQUIRE(steps.empty() && type.isList(), "'*' is for an event that is a list", event);
-          member_all = true;
-          type = type.asList().getElementType();
-          continue;
-        }
-        KJ_REQUIRE(type.isStruct(), "path step on a non-struct", s);
-        auto [name, elem] = indexed(s);
-        auto f = type.asStruct().getFieldByName(name);
-        type = f.getType();
-        if (elem >= 0) {
-          KJ_REQUIRE(type.isList(), "index on a non-list", s);
-          type = type.asList().getElementType();
-        }
-        steps.push_back({f, elem});
-      }
-      KJ_REQUIRE(type.isStruct(), "the path must end at a struct", path);
-      auto leaf = type.asStruct();
-      std::vector<Spec> specs;
-      for (auto &s : split(fields, ',')) {
-        size_t b = s.find('[');
-        std::string name = b == std::string::npos ? s : s.substr(0, b);
-        std::string idx = b == std::string::npos ? "" : s.substr(b + 1, s.size() - b - 2);
-        specs.push_back({leaf.getFieldByName(name), idx.empty() ? -1 : idx == "len" ? -3 : std::stol(idx)});
-      }
-      size_t nspec = specs.size();
-
-      auto row = [&](uint64_t t, const capnp::DynamicStruct::Reader *s) {
-        if (n >= capacity) KJ_FAIL_REQUIRE("row buffer exhausted");
-        times[n] = t;
-        for (size_t k = 0; k < nspec; ++k) {
-          double v = NAN;
-          if (s != nullptr) {
-            auto &sp = specs[k];
-            if (sp.elem == -1) {
-              v = number(s->get(sp.field));
-            } else {
-              auto list = s->get(sp.field).as<capnp::DynamicList>();
-              if (sp.elem == -3) v = list.size();
-              else if (static_cast<size_t>(sp.elem) < list.size()) v = number(list[sp.elem]);
-            }
-          }
-          out[n * nspec + k] = v;
-        }
-        ++n;
-      };
-
-      each_event(buf, bytes, [&](cereal::Event::Reader ev) {
-        if (static_cast<uint16_t>(ev.which()) != which) return;
-        uint64_t t = ev.getLogMonoTime();
-        capnp::DynamicStruct::Reader top = capnp::toDynamic(ev);
-        if (member_all) {
-          auto list = top.get(member_field).as<capnp::DynamicList>();
-          if (list.size() == 0) row(t, nullptr);
-          for (auto e : list) {
-            auto s = e.as<capnp::DynamicStruct>();
-            row(t, &s);
-          }
-          return;
-        }
-        auto cur = top.get(member_field).as<capnp::DynamicStruct>();
-        for (auto &st : steps) {
-          if (!cur.has(st.field)) {
-            row(t, nullptr);
-            return;
-          }
-          if (st.elem < 0) {
-            cur = cur.get(st.field).as<capnp::DynamicStruct>();
-          } else {
-            auto list = cur.get(st.field).as<capnp::DynamicList>();
-            if (static_cast<size_t>(st.elem) >= list.size()) {
-              row(t, nullptr);
-              return;
-            }
-            cur = list[st.elem].as<capnp::DynamicStruct>();
-          }
-        }
-        row(t, &cur);
-      });
-    } else {
-      return fail(std::string("no Event member ") + event);
+    Path p = resolve(event, path);
+    std::vector<Spec> specs;
+    for (auto &s : split(fields, ',')) {
+      size_t b = s.find('[');
+      std::string name = b == std::string::npos ? s : s.substr(0, b);
+      std::string idx = b == std::string::npos ? "" : s.substr(b + 1, s.size() - b - 2);
+      specs.push_back({p.leaf.getFieldByName(name), idx.empty() ? -1 : idx == "len" ? -3 : std::stol(idx)});
     }
+    size_t nspec = specs.size();
+
+    each_row(buf, bytes, p, [&](uint64_t t, const capnp::DynamicStruct::Reader *s) {
+      if (n >= capacity) KJ_FAIL_REQUIRE("row buffer exhausted");
+      times[n] = t;
+      for (size_t k = 0; k < nspec; ++k) {
+        double v = NAN;
+        if (s != nullptr) {
+          auto &sp = specs[k];
+          if (sp.elem == -1) {
+            v = number(s->get(sp.field));
+          } else {
+            auto list = s->get(sp.field).as<capnp::DynamicList>();
+            if (sp.elem == -3) v = list.size();
+            else if (static_cast<size_t>(sp.elem) < list.size()) v = number(list[sp.elem]);
+          }
+        }
+        out[n * nspec + k] = v;
+      }
+      ++n;
+    });
   } catch (const kj::Exception &e) {
     *used = n;
     return fail(e.getDescription().cStr());
