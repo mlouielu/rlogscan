@@ -47,7 +47,7 @@ native.rlog_fields.argtypes = [ct.c_char_p, ct.c_size_t, ct.c_char_p, ct.c_char_
                                ct.c_void_p, ct.c_void_p, ct.c_void_p]
 native.rlog_fields.restype = ct.c_char_p
 native.rlog_text.argtypes = [ct.c_char_p, ct.c_size_t, ct.c_char_p, ct.c_char_p, ct.c_char_p, ct.c_size_t,
-                             ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_char_p, ct.c_size_t, ct.c_void_p]
+                             ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_size_t, ct.c_void_p]
 native.rlog_text.restype = ct.c_char_p
 
 BUILT_CEREAL_HASH = native.rlog_cereal_hash().decode()
@@ -113,16 +113,15 @@ class Log:
     times = np.empty(capacity, np.uint64)
     present = np.empty(capacity, np.uint8)
     offsets = np.empty(capacity + 1, np.uintp)
-    text = ct.create_string_buffer(len(self.raw))  # every text is inside the log, so they fit
+    text = np.empty(len(self.raw), np.uint8)  # every text is inside the log, so they fit; not zeroed, not copied
     used = ct.c_size_t()
     err = native.rlog_text(self.raw, len(self.raw), event.encode(), path_s.encode(), field.encode(), capacity,
-                           times.ctypes.data, present.ctypes.data, offsets.ctypes.data, text, len(self.raw),
+                           times.ctypes.data, present.ctypes.data, offsets.ctypes.data, text.ctypes.data, len(self.raw),
                            ct.byref(used))
     if err:
       raise ValueError(err.decode())
     n = used.value
-    raw = text.raw
-    texts = [raw[offsets[i]:offsets[i + 1]].decode() if present[i] else None for i in range(n)]
+    texts = [text[offsets[i]:offsets[i + 1]].tobytes().decode() if present[i] else None for i in range(n)]
     return times[:n] / 1e9, texts
 
   def can(self, event="can") -> "Frames":
