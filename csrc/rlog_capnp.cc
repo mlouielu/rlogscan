@@ -5,6 +5,7 @@
 //   rlog_can      every frame of Event.can (or sendcan): time, address, src, first 8 data bytes, data length
 //   rlog_picked   only the (src, address) pairs asked for, 8-byte frames
 //   rlog_fields   any Event member's fields by name, down a path of struct / list fields (the dynamic API)
+//   rlog_text     a Text field by name, down such a path
 //   rlog_cereal_hash  the hash of the cereal C++ this was built from (RLOGSCAN_CEREAL_HASH, set by build.py)
 //   rlog_abi      the version of these signatures
 //
@@ -202,7 +203,7 @@ extern "C" {
 const char *rlog_cereal_hash() { return RLOGSCAN_CEREAL_HASH; }
 
 // bumped on every change of these functions' signatures, so reader.py refuses a stale build instead of crashing
-int rlog_abi() { return 2; }
+int rlog_abi() { return 3; }
 
 const char *rlog_can(const unsigned char *buf, size_t bytes, int sendcan, size_t capacity, uint64_t *times,
                      uint32_t *address, uint8_t *src, uint64_t *dat, uint8_t *len, size_t *used) {
@@ -304,6 +305,38 @@ const char *rlog_fields(const unsigned char *buf, size_t bytes, const char *even
         out[n * nspec + k] = v;
       }
       ++n;
+    });
+  } catch (const kj::Exception &e) {
+    *used = n;
+    return fail(e.getDescription().cStr());
+  }
+  *used = n;
+  return nullptr;
+}
+
+// The Text field `field` of the struct `path` leads to, rows as rlog_fields: the texts back to back in `text`, row
+// i's from offsets[i] to offsets[i + 1] (offsets holds capacity + 1), present[i] 0 where the path isn't there
+const char *rlog_text(const unsigned char *buf, size_t bytes, const char *event, const char *path, const char *field,
+                      size_t capacity, uint64_t *times, uint8_t *present, size_t *offsets, char *text,
+                      size_t text_capacity, size_t *used) {
+  size_t n = 0;
+  try {
+    Path p = resolve(event, path);
+    auto f = p.leaf.getFieldByName(field);
+    KJ_REQUIRE(f.getType().isText(), "not a Text field", field);
+    offsets[0] = 0;
+    each_row(buf, bytes, p, [&](uint64_t t, const capnp::DynamicStruct::Reader *s) {
+      if (n >= capacity) KJ_FAIL_REQUIRE("row buffer exhausted");
+      times[n] = t;
+      present[n] = s != nullptr;
+      size_t end = offsets[n];
+      if (s != nullptr) {
+        auto v = s->get(f).as<capnp::Text>();
+        if (end + v.size() > text_capacity) KJ_FAIL_REQUIRE("text buffer exhausted");
+        memcpy(text + end, v.begin(), v.size());
+        end += v.size();
+      }
+      offsets[++n] = end;
     });
   } catch (const kj::Exception &e) {
     *used = n;

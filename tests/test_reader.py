@@ -119,6 +119,29 @@ def test_all_on_can_matches_frames(log):
   np.testing.assert_array_equal(a, np.stack([addr, src], axis=1))
 
 
+def test_text(segment, log):
+  cps = [m for m in segment.msgs if m.which() == "carParams"]
+  for field in ("carFingerprint", "brand", "carVin"):
+    t, texts = log.text("carParams", field)
+    np.testing.assert_array_equal(t, seconds([m.logMonoTime for m in cps]))
+    assert texts == [getattr(m.carParams, field) for m in cps]
+  assert texts and all(texts)  # not trivially empty: every log names its car
+
+
+def test_text_down_a_path(segment, log):
+  cps = [m for m in segment.msgs if m.which() == "carParams"]
+  _, texts = log.text("carParams", "brand", path=[("carFw", 0)])
+  assert texts == [m.carParams.carFw[0].brand for m in cps]
+  _, texts = log.text("carParams", "brand", path=[("carFw", 999)])
+  assert texts == [None] * len(cps)
+
+
+@pytest.mark.parametrize("field, path", [("wheelbase", ()), ("notAField", ()), ("brand", ["notAStep"])])
+def test_text_bad_fields_fail(log, field, path):
+  with pytest.raises(ValueError):
+    log.text("carParams", field, path=path)
+
+
 @pytest.mark.parametrize("event, fields, path", [
   ("notAnEvent", ["x"], ()),
   ("carParams", ["notAField"], ()),
