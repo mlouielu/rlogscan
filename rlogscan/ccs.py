@@ -5,10 +5,13 @@ commaai/commaCarSegments (RLOGSCAN_CCS_REPO for a fork), through huggingface_hub
   fetch("8a9dac95d24c4e8d/2025-04-15--07-27-00/2") the local rlog.zst, downloaded once
   download(database()["MAZDA_CX5_2022"][:200])     many in parallel: ({segment: path}, {segment: error})
 
-The cache has the dataset's own layout, <root>/segments/<dongle>/<route>/<segment>/rlog.zst, so an existing local
-copy of it works as root; a file already there is used without asking Hugging Face. root: the argument, else
-RLOGSCAN_CCS, else ~/.cache/rlogscan/ccs. An interrupted download resumes (huggingface_hub keeps the partial file
-under <root>/.cache/huggingface).
+root, where the segments go, must be given: the argument, else RLOGSCAN_CCS; there is no default. It has the dataset's
+own layout, <root>/segments/<dongle>/<route>/<segment>/rlog.zst, so an existing local copy of it works as root; a
+file already there is used without asking Hugging Face. An interrupted download resumes.
+
+Nothing goes to huggingface_hub's default ~/.cache/huggingface: unless HF_HOME is set, it is set to
+<root>/.cache/huggingface before huggingface_hub is first imported (its file cache, partial downloads and the Xet
+transfer logs then live there). A token for a private fork comes from HF_TOKEN then, not ~/.cache/huggingface/token.
 """
 import json
 import os
@@ -23,16 +26,20 @@ WORKERS = 8  # more parallel downloads get rate-limited (HTTP 429)
 
 
 def cache_root(root=None) -> Path:
-  return Path(root or os.environ.get("RLOGSCAN_CCS") or Path.home() / ".cache" / "rlogscan" / "ccs").expanduser()
+  r = root or os.environ.get("RLOGSCAN_CCS")
+  if not r:
+    raise ValueError("no CCS download path: pass root= or set RLOGSCAN_CCS")
+  return Path(r).expanduser()
 
 
 def _hf_download(filename: str, root=None) -> Path:
-  from huggingface_hub import hf_hub_download
   r = cache_root(root)
-  # cache_dir: where huggingface_hub looks for an already downloaded copy first; kept under root too, rather than
-  # ~/.cache/huggingface, so all of CCS lives in one place (and a sandbox without access to $HOME/.cache works)
+  hf_home = r / ".cache" / "huggingface"
+  os.environ.setdefault("HF_HOME", str(hf_home))  # read once, when huggingface_hub is first imported
+  from huggingface_hub import hf_hub_download
+  # cache_dir: where it looks for an already downloaded copy first; under this root even when HF_HOME was set
   return Path(hf_hub_download(repo_id=REPO, filename=filename, repo_type="dataset", local_dir=r,
-                              cache_dir=r / ".cache" / "hub"))
+                              cache_dir=hf_home / "hub"))
 
 
 @cache
