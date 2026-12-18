@@ -2,6 +2,7 @@
 every pointer checked by capnp. No pycapnp.
 
   log = Log(path)                                         # an rlog.zst, or Log(raw=bytes) for unpacked bytes
+  t0, t1, n = log.span()                                  # first and last event time, number of events
   t, a = log.get("carState", ["vEgo", "steeringAngleDeg", "gasPressed"])
   t, a = log.get("carControl", ["torque"], path=["actuators"])
   t, a = log.get("modelV2", [("y", 0), ("y", 10)], path=[("laneLines", 1)])
@@ -26,7 +27,7 @@ import numpy as np
 from rlogscan import env
 
 LIB = Path(__file__).resolve().parent / "_rlog_capnp.so"
-ABI = 3  # csrc/rlog_capnp.cc's rlog_abi()
+ABI = 4  # csrc/rlog_capnp.cc's rlog_abi()
 ALL = "all"
 
 if not LIB.exists():
@@ -36,6 +37,8 @@ if not hasattr(native, "rlog_abi") or native.rlog_abi() != ABI:
   raise ImportError(f"{LIB} is from an older rlogscan: rerun build.py")
 native.rlog_cereal_hash.argtypes = []
 native.rlog_cereal_hash.restype = ct.c_char_p
+native.rlog_span.argtypes = [ct.c_char_p, ct.c_size_t] + [ct.c_void_p] * 3
+native.rlog_span.restype = ct.c_char_p
 native.rlog_can.argtypes = [ct.c_char_p, ct.c_size_t, ct.c_int, ct.c_size_t] + [ct.c_void_p] * 6
 native.rlog_can.restype = ct.c_char_p
 native.rlog_picked.argtypes = [ct.c_char_p, ct.c_size_t, ct.c_size_t, ct.c_void_p, ct.c_size_t] + [ct.c_void_p] * 5
@@ -75,6 +78,14 @@ def decompress(path) -> bytes:
 class Log:
   def __init__(self, path=None, raw=None):
     self.raw = raw if raw is not None else decompress(path)
+
+  def span(self) -> tuple[float, float, int]:
+    """the first and last event's time (seconds of logMonoTime) and the number of events"""
+    first, last, count = ct.c_uint64(), ct.c_uint64(), ct.c_size_t()
+    err = native.rlog_span(self.raw, len(self.raw), ct.byref(first), ct.byref(last), ct.byref(count))
+    if err:
+      raise ValueError(err.decode())
+    return first.value / 1e9, last.value / 1e9, count.value
 
   def _rows(self, path, rows_per_event):
     """the path as the native side spells it, and a row capacity enough for it"""
