@@ -25,7 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
-from rlogscan.dbcs import Selection, Source, select
+from rlogscan.dbcs import Selection, Source, car_params, select
 from rlogscan.decode import decode, find_message, parse_dbc
 from rlogscan.reader import BUILT_CEREAL_HASH, Frames, Log
 from rlogscan.table import Table
@@ -54,20 +54,33 @@ def find_segments(where) -> list[Path]:
   raise FileNotFoundError(f"no segments for {where}: neither <route>--<n>/rlog.zst nor <route>/<n>/rlog.zst")
 
 
+_UNREAD = object()
+
+
 class Segment:
-  def __init__(self, path, dbc=None):
+  def __init__(self, path, dbc=None, route=None):
     self.path = Path(path)
     self.name = segment_name(self.path)
     self.dbc = dbc
+    self.route = route  # the Route it is part of, whose other segments lend it carParams if it has none
     self._loaded = None
+    self._car = _UNREAD
 
   def log(self) -> Log:
     return Log(self.path)
 
+  def car_params(self):
+    """dbcs.car_params of this segment's log, read once"""
+    if self._car is _UNREAD:
+      self._car = car_params(self.log())
+    return self._car
+
   def _load(self) -> tuple[Frames, Selection, float]:
     if self._loaded is None:
       log = self.log()
-      self._loaded = (log.can(), select(log, self.dbc), log.span()[0])
+      self._car = car_params(log)
+      fallback = (lambda: self.route.lend_car_params(self)) if self.route is not None else None
+      self._loaded = (log.can(), select(log, self.dbc, fallback), log.span()[0])
     return self._loaded
 
   @property
@@ -104,7 +117,16 @@ def _load_source(source: Source):
 class Route:
   def __init__(self, where, dbc=None):
     self.where = where
-    self.segments = [Segment(p, dbc) for p in find_segments(where)]
+    self.segments = [Segment(p, dbc, self) for p in find_segments(where)]
+
+  def lend_car_params(self, seg: Segment):
+    """the carParams of the segment nearest seg that has them (the earlier on a tie), and its name: a route is one
+    car, and its last segment may end before its first carParams"""
+    i = self.segments.index(seg)
+    for other in sorted(self.segments, key=lambda s: (abs(self.segments.index(s) - i), self.segments.index(s))):
+      if other is not seg and (car := other.car_params()) is not None:
+        return car, other.name
+    return None
 
   def __len__(self) -> int:
     return len(self.segments)
