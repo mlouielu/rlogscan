@@ -12,10 +12,13 @@ ignores them. A checksum is not ok when its function cannot run on the frame (to
 the 8 bytes the reader keeps. A signal reaching past byte 8 is NaN in frames longer than 8 bytes (CAN FD), for the
 same reason; in shorter ones the missing bytes read as zeros, as in opendbc.
 
-load_dbc warns (DBCLayoutWarning) once per DBC with signals running past their message's declared size, which opendbc
-accepts silently and reads as zeros: likely DBC bugs (layout_problems lists them).
+load_dbc parses a DBC again whenever its text changes, so an edit is never served stale, and warns
+(DBCLayoutWarning) once per text with signals running past their message's declared size, which opendbc accepts
+silently and reads as zeros: likely DBC bugs (layout_problems lists them).
 """
+import hashlib
 import warnings
+from pathlib import Path
 
 import numpy as np
 
@@ -46,18 +49,44 @@ def layout_problems(dbc) -> list[str]:
   return problems
 
 
-def load_dbc(name_or_path: str):
-  """opendbc's DBC (cached by opendbc), for a name in opendbc (generated ones included) or a .dbc path. Warns
-  (DBCLayoutWarning) when signals don't fit their messages, once per DBC"""
-  dbc = _dbc_module().DBC(str(name_or_path))
-  if dbc.name not in _checked:
-    _checked.add(dbc.name)
+def dbc_text(name_or_path) -> tuple[str, str, bytes]:
+  """a DBC's name (as opendbc names it), file and text, looked up as opendbc does: a .dbc path, else an opendbc name,
+  generated ones (file "generated:<name>") before files"""
+  env.use_openpilot()
+  from opendbc import DBC_PATH, get_generated_dbcs
+  p = Path(name_or_path)
+  if p.is_file():
+    return p.name.replace(".dbc", ""), str(p.resolve()), p.read_bytes()
+  name = str(name_or_path)
+  if (generated := get_generated_dbcs().get(name)) is not None:
+    return name, f"generated:{name}", generated.encode()
+  if (f := Path(DBC_PATH) / f"{name}.dbc").is_file():
+    return name, str(f), f.read_bytes()
+  raise FileNotFoundError(f"DBC not found: {name}")
+
+
+def load_dbc(name_or_path):
+  """opendbc's DBC for a .dbc path or an opendbc name (generated ones included), parsed by opendbc from the text it
+  has now: cached by that text, not by name as opendbc's own cache is, so a DBC edited while a session runs is parsed
+  again instead of served stale. Warns (DBCLayoutWarning) when signals don't fit their messages, once per text"""
+  return parse_dbc(name_or_path)[0]
+
+
+def parse_dbc(name_or_path):
+  """load_dbc's DBC, and the sha256 of the very text it was parsed from"""
+  name, _, text = dbc_text(name_or_path)
+  key = (name, hashlib.sha256(text).hexdigest())
+  if (dbc := _parsed.get(key)) is None:
+    cls = _dbc_module().DBC.__wrapped__  # the class under opendbc's by-name cache
+    dbc = cls.__new__(cls)
+    dbc._parse_content(name, text.decode())
+    _parsed[key] = dbc
     if problems := layout_problems(dbc):
-      warnings.warn(f"DBC {dbc.name}: {'; '.join(problems)}", DBCLayoutWarning, stacklevel=2)
-  return dbc
+      warnings.warn(f"DBC {dbc.name}: {'; '.join(problems)}", DBCLayoutWarning, stacklevel=3)
+  return dbc, key[1]
 
 
-_checked: set[str] = set()
+_parsed: dict[tuple[str, str], object] = {}
 
 
 def find_message(dbc, message: str | int):

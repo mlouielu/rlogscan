@@ -20,6 +20,7 @@ from functools import cache
 from pathlib import Path
 
 from rlogscan import env
+from rlogscan.decode import dbc_text
 from rlogscan.reader import Log
 
 
@@ -50,17 +51,7 @@ class Selection:
 
 def source(name: str, why: str) -> Source:
   """the DBC's provenance: name an opendbc DBC (generated ones included) or a .dbc path"""
-  env.use_openpilot()
-  from opendbc import DBC_PATH, get_generated_dbcs
-  if Path(name).is_file():
-    file = str(Path(name).resolve())
-    text = Path(name).read_bytes()
-  elif (generated := get_generated_dbcs().get(name)) is not None:
-    file, text = f"generated:{name}", generated.encode()
-  elif (p := Path(DBC_PATH) / f"{name}.dbc").is_file():
-    file, text = str(p), p.read_bytes()
-  else:
-    raise FileNotFoundError(f"DBC not found: {name}")
+  _, file, text = dbc_text(name)
   return Source(name, file, hashlib.sha256(text).hexdigest(), why)
 
 
