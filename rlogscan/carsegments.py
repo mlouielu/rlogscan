@@ -58,26 +58,39 @@ class CarSegments:
 
   def map(self, fn, workers=WORKERS) -> tuple[dict, dict[str, str]]:
     """fn(Segment) for every downloaded segment: ({segment: result}, {segment: error})"""
-    names = self.present()
-
-    def one(name):
-      try:
-        return name, fn(Segment(ccs.local_path(name, self.root), self.dbc)), None
-      except Exception as e:  # noqa: BLE001 - reported per segment, the others go on
-        return name, None, f"{type(e).__name__}: {e}"
-
-    results, errors = {}, {}
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-      for name, result, error in pool.map(one, names):
-        if error is None:
-          results[name] = result
-        else:
-          errors[name] = error
-    return results, errors
+    return map_segments([Segment(ccs.local_path(s, self.root), self.dbc) for s in self.present()], fn, workers)
 
   def check(self, message, src=None, dbc=None, workers=WORKERS) -> "Check":
-    results, errors = self.map(lambda seg: _summarise(Route([seg.path], seg.dbc).msg(message, src, dbc)), workers)
-    return Check.combine(message, src, results, errors, self.platform_of)
+    return check_segments([Segment(ccs.local_path(s, self.root), self.dbc) for s in self.present()], message, src,
+                          dbc, workers, self.platform_of)
+
+
+def map_segments(segments: list[Segment], fn, workers=WORKERS) -> tuple[dict, dict[str, str]]:
+  """fn(segment) for each, in threads: ({name: result}, {name: error}), a failure not stopping the others"""
+  def one(seg):
+    try:
+      return seg.name, fn(seg), None
+    except Exception as e:  # noqa: BLE001 - reported per segment, the others go on
+      return seg.name, None, f"{type(e).__name__}: {e}"
+
+  results, errors = {}, {}
+  with ThreadPoolExecutor(max_workers=workers) as pool:
+    for name, result, error in pool.map(one, segments):
+      if error is None:
+        results[name] = result
+      else:
+        errors[name] = error
+  return results, errors
+
+
+def check_segments(segments: list[Segment], message, src=None, dbc=None, workers=WORKERS,
+                   platform_of: dict[str, str] | None = None) -> "Check":
+  """check over any segments (a route's too); platforms from each segment's carParams unless given"""
+  results, errors = map_segments(segments, lambda seg: _summarise(Route([seg.path], seg.dbc).msg(message, src, dbc)),
+                                 workers)
+  if platform_of is None:
+    platform_of = {name: (r["meta"].get("platforms") or ["?"])[0] for name, r in results.items()}
+  return Check.combine(message, src, results, errors, platform_of)
 
 
 def _summarise(tab: Table) -> dict:
