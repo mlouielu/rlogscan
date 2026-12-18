@@ -1,0 +1,129 @@
+"""The reader against LogReader on CCS segments: same rows, same values (NaN-aware)."""
+import numpy as np
+import pytest
+
+from rlogscan import env
+from rlogscan.reader import ALL, BUILT_CEREAL_HASH, Log, picked
+
+
+def seconds(mono_times):
+  return np.array(mono_times, np.uint64) / 1e9
+
+
+def number(v):
+  """a pycapnp value as the reader gives it: enums as their raw value"""
+  return float(v.raw if hasattr(v, "raw") else v)
+
+
+def first8(dat):
+  return int.from_bytes(dat[:8].ljust(8, b"\0"), "little")
+
+
+@pytest.fixture(scope="module")
+def log(segment):
+  return Log(segment[0])
+
+
+def only(msgs, which):
+  return [m for m in msgs if m.which() == which]
+
+
+def test_built_from_this_cereal():
+  assert BUILT_CEREAL_HASH == env.cereal_hash()
+
+
+@pytest.mark.parametrize("which", ["can", "sendcan"])
+def test_can(segment, log, which):
+  _, msgs = segment
+  frames = [(m.logMonoTime, c) for m in only(msgs, which) for c in getattr(m, which)]
+  t, addr, src, dat = log.can(which)
+  assert len(t) == len(frames)
+  np.testing.assert_array_equal(t, seconds([mt for mt, _ in frames]))
+  np.testing.assert_array_equal(addr, [c.address for _, c in frames])
+  np.testing.assert_array_equal(src, [c.src for _, c in frames])
+  np.testing.assert_array_equal(dat, np.array([first8(c.dat) for _, c in frames], np.uint64))
+
+
+def test_can_has_echoes(log):
+  _, _, src, _ = log.can()
+  assert (src >= 128).any()
+
+
+def test_picked(segment, log):
+  _, msgs = segment
+  _, addr, src, _ = log.can()
+  # the two busiest (src, address), one of them an echo of a sent frame
+  pairs, counts = np.unique(np.stack([src.astype(np.uint32), addr]), axis=1, return_counts=True)
+  order = np.argsort(-counts)
+  want = [tuple(int(v) for v in pairs[:, order[0]])]
+  want.append(next(tuple(int(v) for v in pairs[:, i]) for i in order if pairs[0, i] >= 128))
+  keys_want = {s * 2048 + a for s, a in want}
+
+  expect = [(m.logMonoTime, c.src * 2048 + c.address, first8(c.dat)) for m in only(msgs, "can") for c in m.can
+            if c.address < 2048 and c.src * 2048 + c.address in keys_want and len(c.dat) == 8]
+  times, keys, vals, start = picked(Log(segment[0]).raw, want)
+  np.testing.assert_array_equal(times, [e[0] for e in expect])
+  np.testing.assert_array_equal(keys, [e[1] for e in expect])
+  np.testing.assert_array_equal(vals, np.array([e[2] for e in expect], np.uint64))
+  assert start == min(m.logMonoTime for m in only(msgs, "can"))
+
+
+def test_scalars_enum_bool(segment, log):
+  _, msgs = segment
+  fields = ["wheelbase", "steerRatio", "steerControlType", "openpilotLongitudinalControl", "transmissionType"]
+  cps = only(msgs, "carParams")
+  t, a = log.get("carParams", fields)
+  np.testing.assert_array_equal(t, seconds([m.logMonoTime for m in cps]))
+  expect = [[number(getattr(m.carParams, f)) for f in fields] for m in cps]
+  np.testing.assert_array_equal(a, expect)
+
+
+def test_struct_path_and_list_elements(segment, log):
+  _, msgs = segment
+  cps = only(msgs, "carParams")
+  _, a = log.get("carParams", [("kiBP", 0), ("kiV", 0), ("kiBP", "len"), ("kiV", 99)], path=["longitudinalTuning"])
+  for row, m in zip(a, cps, strict=True):
+    lt = m.carParams.longitudinalTuning
+    expect = [lt.kiBP[0] if len(lt.kiBP) else np.nan, lt.kiV[0] if len(lt.kiV) else np.nan, len(lt.kiBP), np.nan]
+    np.testing.assert_array_equal(row, expect)
+
+
+def test_list_of_struct_element(segment, log):
+  _, msgs = segment
+  cps = only(msgs, "carParams")
+  _, a = log.get("carParams", ["address", "bus", "ecu"], path=[("carFw", 0)])
+  for row, m in zip(a, cps, strict=True):
+    fw = m.carParams.carFw[0]
+    np.testing.assert_array_equal(row, [fw.address, fw.bus, fw.ecu.raw])
+  # an element past the end is a row of NaN, not an error
+  _, a = log.get("carParams", ["address"], path=[("carFw", 999)])
+  assert len(a) == len(cps) and np.isnan(a).all()
+
+
+def test_all_elements(segment, log):
+  _, msgs = segment
+  fields = ["voltage", "ignitionLine", "pandaType", "safetyModel", "uptime"]
+  ps = only(msgs, "pandaStates")
+  rows = [(m.logMonoTime, p) for m in ps for p in m.pandaStates]
+  t, a = log.get("pandaStates", fields, path=[ALL])
+  np.testing.assert_array_equal(t, seconds([mt for mt, _ in rows]))
+  for row, (_, p) in zip(a, rows, strict=True):
+    np.testing.assert_array_equal(row, [p.voltage, p.ignitionLine, p.pandaType.raw, p.safetyModel.raw, p.uptime])
+
+
+def test_all_on_can_matches_frames(log):
+  t, addr, src, _ = log.can()
+  t2, a = log.get("can", ["address", "src"], path=[ALL])
+  np.testing.assert_array_equal(t2, t)
+  np.testing.assert_array_equal(a, np.stack([addr, src], axis=1))
+
+
+@pytest.mark.parametrize("event, fields, path", [
+  ("notAnEvent", ["x"], ()),
+  ("carParams", ["notAField"], ()),
+  ("carParams", ["x"], ["notAStep"]),
+  ("carParams", ["wheelbase"], [ALL]),
+])
+def test_bad_names_fail(log, event, fields, path):
+  with pytest.raises(ValueError):
+    log.get(event, fields, path=path)
