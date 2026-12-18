@@ -1,16 +1,44 @@
 """rlogscan command line.
 
-  rlogscan info      where the openpilot checkout is, and whether the reader's build matches its cereal
+  rlogscan info                                   the openpilot checkout, and whether the reader's build matches it
+  rlogscan dump    TARGET --msg CRZ_INFO [--src 0] [--where "STOPPING == 1"] [--signal ACCEL_CMD ...]
+  rlogscan dump    TARGET --event carState --field vEgo --field aEgo
+  rlogscan runs    TARGET --msg CRZ_INFO --where "STOPPING == 1"
+  rlogscan check   TARGET --msg CRZ_INFO [--src 0]
+  rlogscan compare TARGET --msg 0x361 --dbc mazda_2017 --dbc mazda_radar
+
+TARGET is a route (<dir>/<route> for <route>--<n>/rlog.zst, a CCS route directory, or one rlog) or
+ccs:PLATFORM[,PLATFORM], downloaded into --root (or RLOGSCAN_CCS), all of it, --n of it (--seed to sample), or the
+--segment names given. --msg is a name or an address (0x361). --dbc role=path or bus=name overrides DBCs
+(repeatable; a bus's names in order); a bare --dbc name picks one of the selected DBCs, as compare's two do.
+
+dump, runs and a route's compare write CSV (--out, else stdout), segments by name, a CCS target's segment by
+segment; check and a CCS compare write Markdown. A segment that fails is reported on stderr, the others go on.
 """
+import contextlib
+import csv
+import functools
+import sys
+import warnings
+
 import click
+import numpy as np
 
 from rlogscan import __version__, env
+
+META_COLUMNS = ("segment", "_row")
 
 
 @click.group()
 @click.version_option(__version__, prog_name="rlogscan")
 def main():
   """openpilot rlogs at scale"""
+  warnings.showwarning = _warning
+
+
+def _warning(message, category, filename, lineno, file=None, line=None):
+  """a warning as one line on stderr, without the source line Python would quote"""
+  click.echo(f"warning: {message}", err=True)
 
 
 @main.command()
@@ -34,6 +62,270 @@ def info():
   click.echo(f"reader:    {reader.LIB} (cereal {reader.BUILT_CEREAL_HASH[:12]}){': ' + stale if stale else ''}")
   if stale:
     raise SystemExit(1)
+
+
+# ***** arguments *****
+
+def parse_message(s: str) -> str | int:
+  try:
+    return int(s, 0)
+  except ValueError:
+    return s
+
+
+def parse_dbc(specs) -> tuple[dict | None, list[str]]:
+  """--dbc values: the overrides (by role or by bus) and the bare names picked"""
+  roles: dict[str, list[str]] = {}
+  buses: dict[int, list[str]] = {}
+  picks = []
+  for spec in specs:
+    if "=" not in spec:
+      picks.append(spec)
+      continue
+    key, value = spec.split("=", 1)
+    if not key or not value:
+      raise click.BadParameter(f"{spec!r}: use role=path, bus=name or a DBC name", param_hint="--dbc")
+    (buses.setdefault(int(key), []) if key.isdigit() else roles.setdefault(key, [])).append(value)
+  if roles and buses:
+    raise click.BadParameter("override by role or by bus, not both", param_hint="--dbc")
+  return (roles or buses or None), picks
+
+
+def parse_path(s: str | None) -> list:
+  """--path: '*' for every element of a list event, else '/'-separated steps, name or name[i]"""
+  if not s:
+    return []
+  from rlogscan.reader import ALL
+  if s == "*":
+    return [ALL]
+  steps = []
+  for step in s.split("/"):
+    name, _, index = step.partition("[")
+    steps.append((name, int(index.rstrip("]"))) if index else name)
+  return steps
+
+
+def open_target(target, root, n, seed, segments, dbc):
+  if target.startswith("ccs:"):
+    from rlogscan.carsegments import CarSegments
+    cs = CarSegments(target[4:].split(","), root=root, n=n, seed=seed, dbc=dbc, segments=list(segments) or None)
+    if failed := cs.download():
+      for name, error in failed.items():
+        click.echo(f"{name}: {error}", err=True)
+    return cs
+  if n is not None or seed is not None or segments:
+    raise click.UsageError("--n, --seed and --segment are for ccs: targets")
+  from rlogscan.route import Route
+  return Route(target, dbc)
+
+
+def tables(t, fn) -> list:
+  """fn(Route) for the target: the route's one Table, or one per CCS segment (failures reported on stderr)"""
+  from rlogscan.carsegments import CarSegments
+  from rlogscan.route import Route
+  if not isinstance(t, CarSegments):
+    return [fn(t)]
+  results, errors = t.map(lambda seg: fn(Route([seg.path], seg.dbc)))
+  for name, error in errors.items():
+    click.echo(f"{name}: {error}", err=True)
+  if not results:
+    raise click.ClickException("no segment gave a result")
+  return [results[k] for k in sorted(results)]
+
+
+def _fmt(v) -> str:
+  if isinstance(v, (bool, np.bool_)):
+    return str(int(v))
+  if isinstance(v, (float, np.floating)):
+    return f"{v:.10g}"
+  return str(v)
+
+
+def write_csv(tabs, out, columns=None):
+  """rows of the tables, the segment by name first, then the given columns (else all but the bookkeeping ones)"""
+  names = columns or [k for k in tabs[0].names if k not in META_COLUMNS]
+  w = csv.writer(out, lineterminator="\n")
+  w.writerow(["segment", *names])
+  for tab in tabs:
+    segment_names = tab.meta.get("segments", [])
+    cols = [tab[k].tolist() for k in names]
+    for i, seg in enumerate(tab["segment"].tolist()):
+      w.writerow([segment_names[seg] if segment_names else seg, *(_fmt(c[i]) for c in cols)])
+
+
+def target_options(f):
+  """TARGET and the options every query takes"""
+  for option in reversed([
+    click.argument("target"),
+    click.option("--root", help="where CCS segments are (or go): else RLOGSCAN_CCS"),
+    click.option("--n", type=int, help="ccs: only this many segments (the first, or a sample with --seed)"),
+    click.option("--seed", type=int, help="ccs: sample --n segments with this seed"),
+    click.option("--segment", "segments", multiple=True, help="ccs: only these segments (dongle/route/segment)"),
+    click.option("--src", type=int, help="only this src (bus; 128 + bus sent by openpilot, 192 + bus rejected)"),
+    click.option("--dbc", "dbc_specs", multiple=True, help="role=path or bus=name to override; a name to pick"),
+  ]):
+    f = option(f)
+  return f
+
+
+def friendly(f):
+  """a bad name, a missing file or an ambiguous DBC as a one-line error, not a traceback"""
+  @functools.wraps(f)
+  def wrapper(*args, **kwargs):
+    try:
+      return f(*args, **kwargs)
+    except (ValueError, KeyError, FileNotFoundError, TypeError) as e:
+      raise click.ClickException(str(e.args[0]) if e.args else repr(e)) from e
+  return wrapper
+
+
+def _one_pick(picks) -> str | None:
+  if len(picks) > 1:
+    raise click.BadParameter("pick one DBC by name (compare takes two)", param_hint="--dbc")
+  return picks[0] if picks else None
+
+
+def _query(msg, event, fields, path, src, pick):
+  """the per-route query: a message, or an event's fields"""
+  if (msg is None) == (event is None):
+    raise click.UsageError("give --msg or --event")
+  if event is not None:
+    if not fields:
+      raise click.UsageError("--event needs --field")
+    return lambda r: r.event(event, list(fields), parse_path(path))
+  message = parse_message(msg)
+  return lambda r: r.msg(message, src, pick)
+
+
+@contextlib.contextmanager
+def _output(out):
+  """the --out file, else stdout"""
+  if not out:
+    yield sys.stdout
+    return
+  with open(out, "w", newline="") as f:
+    yield f
+
+
+def _own(tab) -> list[str]:
+  """a message table's decoded columns"""
+  return [k for k in tab.names if k not in ("t", "segment", "src", "_row")]
+
+
+# ***** queries *****
+
+@main.command()
+@target_options
+@click.option("--msg", help="a CAN message, by name or address")
+@click.option("--event", help="an openpilot event, e.g. carState")
+@click.option("--field", "fields", multiple=True, help="an event's field (repeatable): name, name[i] or name[len]")
+@click.option("--path", help="for --event: '*' for every element of a list event, or steps a/b[1]")
+@click.option("--where", help='keep the rows where this holds, e.g. "(SPEED > 5) & (ACC_ACTIVE == 0)"')
+@click.option("--signal", "signals", multiple=True, help="only these columns (repeatable)")
+@click.option("--out", type=click.Path(dir_okay=False), help="the CSV file, else stdout")
+@friendly
+def dump(target, root, n, seed, segments, src, dbc_specs, msg, event, fields, path, where, signals, out):
+  """the rows of a message or an event, as CSV"""
+  overrides, picks = parse_dbc(dbc_specs)
+  query = _query(msg, event, fields, path, src, _one_pick(picks))
+  tabs = tables(open_target(target, root, n, seed, segments, overrides), query)
+  if where:
+    tabs = [tab.where(where) for tab in tabs]
+  columns = None
+  if signals:
+    unknown = [s for s in signals if s not in tabs[0]]
+    if unknown:
+      raise click.BadParameter(f"no column {unknown}; there are {tabs[0].names}", param_hint="--signal")
+    columns = ["t", *(["src"] if "src" in tabs[0] else []), *signals]
+  with _output(out) as f:
+    write_csv(tabs, f, columns)
+
+
+@main.command()
+@target_options
+@click.option("--msg", help="a CAN message, by name or address")
+@click.option("--event", help="an openpilot event, e.g. carState")
+@click.option("--field", "fields", multiple=True, help="an event's field (repeatable)")
+@click.option("--path", help="for --event: '*' or steps a/b[1]")
+@click.option("--where", required=True, help='the condition, e.g. "STOPPING == 1"')
+@click.option("--out", type=click.Path(dir_okay=False), help="the CSV file, else stdout")
+@friendly
+def runs(target, root, n, seed, segments, src, dbc_specs, msg, event, fields, path, where, out):
+  """the stretches of consecutive rows where a condition holds, as CSV"""
+  overrides, picks = parse_dbc(dbc_specs)
+  query = _query(msg, event, fields, path, src, _one_pick(picks))
+  tabs = [tab.where(where).runs() for tab in tables(open_target(target, root, n, seed, segments, overrides), query)]
+  with _output(out) as f:
+    write_csv(tabs, f)
+
+
+@main.command()
+@target_options
+@click.option("--msg", required=True, help="a CAN message, by name or address")
+@friendly
+def check(target, root, n, seed, segments, src, dbc_specs, msg):
+  """a message's frames, checksums, counters and signal values over every segment, as Markdown"""
+  overrides, picks = parse_dbc(dbc_specs)
+  t = open_target(target, root, n, seed, segments, overrides)
+  click.echo(_check(t, parse_message(msg), src, _one_pick(picks)).markdown())
+
+
+def _check(t, message, src, pick):
+  from rlogscan.carsegments import CarSegments, check_segments
+  if isinstance(t, CarSegments):
+    chk = t.check(message, src, pick)
+  else:
+    chk = check_segments(t.segments, message, src, pick)
+  for name, error in chk.errors.items():
+    click.echo(f"{name}: {error}", err=True)
+  if not chk.summary["segments"]:
+    raise click.ClickException(f"no segment could be checked: {len(chk.errors)} failed, as above" if chk.errors
+                               else "no segments to check")
+  return chk
+
+
+@main.command()
+@target_options
+@click.option("--msg", required=True, help="a CAN message, by name or address")
+@click.option("--out", type=click.Path(dir_okay=False), help="a route's CSV file, else stdout")
+@friendly
+def compare(target, root, n, seed, segments, src, dbc_specs, msg, out):
+  """one message through two DBCs: a route's frames side by side (CSV), or a CCS check through each (Markdown)"""
+  from rlogscan.carsegments import CarSegments
+  overrides, picks = parse_dbc(dbc_specs)
+  if len(picks) != 2:
+    raise click.BadParameter("name the two DBCs to compare: --dbc A --dbc B", param_hint="--dbc")
+  t = open_target(target, root, n, seed, segments, overrides)
+  message = parse_message(msg)
+  if isinstance(t, CarSegments):
+    for pick in picks:
+      click.echo(f"### through {pick}\n\n{_check(t, message, src, pick).markdown()}\n")
+    return
+  a, b = (t.msg(message, src, pick) for pick in picks)
+  with _output(out) as f:
+    write_csv([side_by_side(a, b, *picks)], f)
+
+
+def side_by_side(a, b, name_a: str, name_b: str):
+  """the frames both decode, the same (segment, src) in the same order: t, src, then each one's columns, prefixed"""
+  from rlogscan.table import Table
+  keys_a = set(zip(a["segment"].tolist(), a["src"].tolist(), strict=True))
+  keys_b = set(zip(b["segment"].tolist(), b["src"].tolist(), strict=True))
+  for only, name in ((keys_a - keys_b, name_a), (keys_b - keys_a, name_b)):
+    for seg, src in sorted(only):
+      click.echo(f"only {name} decodes src {src} of {a.meta['segments'][seg]}", err=True)
+  both = sorted(keys_a & keys_b)
+  if not both:
+    raise click.ClickException(f"{name_a} and {name_b} decode no src in common")
+  parts = []
+  for seg, src in both:
+    ra = (a["segment"] == seg) & (a["src"] == src)
+    rb = (b["segment"] == seg) & (b["src"] == src)
+    if not np.array_equal(a["t"][ra], b["t"][rb]):
+      raise click.ClickException(f"{name_a} and {name_b} decode different frames of src {src}")  # never: same frames
+    parts.append({"t": a["t"][ra], "segment": a["segment"][ra], "src": a["src"][ra]}
+                 | {f"{name_a}:{k}": a[k][ra] for k in _own(a)} | {f"{name_b}:{k}": b[k][rb] for k in _own(b)})
+  return Table({k: np.concatenate([p[k] for p in parts]) for k in parts[0]}, a.meta)
 
 
 if __name__ == "__main__":
