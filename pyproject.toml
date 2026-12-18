@@ -1,0 +1,31 @@
+[project]
+name = "rlogscan"
+version = "0.1.0"
+description = "Fast, scriptable reading of openpilot rlogs at scale: CAN decoded through the car's DBCs, any message by name"
+readme = "README.md"
+license = "BSD-3-Clause-Clear"
+license-files = ["LICENSE"]
+authors = [{name = "Louie Lu", email = "git@louie.lu"}]
+requires-python = ">= 3.12"
+# opendbc and cereal come from the openpilot checkout (OPENPILOT_ROOT), not from here
+dependencies = [
+  "numpy >= 2.0",
+  "zstandard",
+]
+
+[project.scripts]
+rlogscan = "rlogscan.cli:main"
+
+[build-system]
+requires = ["setuptools >= 77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["rlogscan"]
+
+[tool.setuptools.package-data]
+rlogscan = ["_rlog_capnp.so"]
+
+[tool.ruff]
+indent-width = 2
+line-length = 120

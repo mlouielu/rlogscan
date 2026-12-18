@@ -1,0 +1,118 @@
+"""rlogs through the Cap'n Proto C++ library (csrc/rlog_capnp.cc): fields by name from cereal's compiled-in schema,
+every pointer checked by capnp. No pycapnp.
+
+  log = Log(path)                                         # an rlog.zst, or Log(raw=bytes) for unpacked bytes
+  t, a = log.get("carState", ["vEgo", "steeringAngleDeg", "gasPressed"])
+  t, a = log.get("carControl", ["torque"], path=["actuators"])
+  t, a = log.get("modelV2", [("y", 0), ("y", 10)], path=[("laneLines", 1)])
+  t, a = log.get("modelV2", [("laneLineProbs", 1)])
+  t, a = log.get("onroadEvents", ["name"], path=[ALL])   # one row per event, NaN for none
+  t, addr, src, dat = log.can()                           # every frame, dat = first 8 bytes as a little-endian uint64
+  picked(raw, [(0, 0x21B)])                               # only these (src, address), 8-byte frames
+
+t is seconds of logMonoTime, a is float64 [rows, fields]. A field is a name (a number, bool or enum) or (name, i) for
+element i of a list of numbers, (name, "len") for its length. A path step is a struct field's name, (name, i) for
+element i of a List(struct) field, or ALL as the only step for an event that is itself a list.
+Build: build.py
+"""
+import ctypes as ct
+import warnings
+from pathlib import Path
+
+import numpy as np
+
+from rlogscan import env
+
+LIB = Path(__file__).resolve().parent / "_rlog_capnp.so"
+ALL = "all"
+
+if not LIB.exists():
+  raise ImportError(f"{LIB} is not built: run build.py with openpilot's venv python")
+native = ct.CDLL(str(LIB))
+native.rlog_cereal_hash.argtypes = []
+native.rlog_cereal_hash.restype = ct.c_char_p
+native.rlog_can.argtypes = [ct.c_char_p, ct.c_size_t, ct.c_int, ct.c_size_t] + [ct.c_void_p] * 5
+native.rlog_can.restype = ct.c_char_p
+native.rlog_picked.argtypes = [ct.c_char_p, ct.c_size_t, ct.c_size_t, ct.c_void_p, ct.c_size_t] + [ct.c_void_p] * 5
+native.rlog_picked.restype = ct.c_char_p
+native.rlog_fields.argtypes = [ct.c_char_p, ct.c_size_t, ct.c_char_p, ct.c_char_p, ct.c_char_p, ct.c_size_t,
+                               ct.c_void_p, ct.c_void_p, ct.c_void_p]
+native.rlog_fields.restype = ct.c_char_p
+
+BUILT_CEREAL_HASH = native.rlog_cereal_hash().decode()
+
+
+def cereal_stale() -> str | None:
+  """why the build doesn't match the checkout's cereal, or None when it does"""
+  try:
+    now = env.cereal_hash()
+  except (RuntimeError, OSError) as e:
+    return f"cannot check the reader's cereal: {e}"
+  if now != BUILT_CEREAL_HASH:
+    return f"cereal changed since the reader was built ({BUILT_CEREAL_HASH[:12]} -> {now[:12]}): rerun build.py"
+  return None
+
+
+if (_why := cereal_stale()) is not None:
+  warnings.warn(_why, stacklevel=2)
+
+
+def decompress(path) -> bytes:
+  """streaming: device-written rlogs have no content size in the zstd frame header"""
+  import zstandard
+  with open(path, "rb") as f, zstandard.ZstdDecompressor().stream_reader(f) as r:
+    return r.read()
+
+
+class Log:
+  def __init__(self, path=None, raw=None):
+    self.raw = raw if raw is not None else decompress(path)
+
+  def get(self, event, fields, path=(), rows_per_event=1):
+    if list(path) == [ALL]:
+      path_s = "*"
+    else:
+      path_s = "/".join(s if isinstance(s, str) else f"{s[0]}[{s[1]}]" for s in path)
+    fields_s = ",".join(f if isinstance(f, str) else f"{f[0]}[{f[1]}]" for f in fields)
+    capacity = len(self.raw) // 16 if path_s == "*" else len(self.raw) // 24 * rows_per_event
+    times = np.empty(capacity, np.uint64)
+    out = np.empty((capacity, len(fields)), np.float64)
+    used = ct.c_size_t()
+    err = native.rlog_fields(self.raw, len(self.raw), event.encode(), path_s.encode(), fields_s.encode(), capacity,
+                             times.ctypes.data, out.ctypes.data, ct.byref(used))
+    if err:
+      raise ValueError(err.decode())
+    n = used.value
+    return times[:n] / 1e9, out[:n].copy()
+
+  def can(self, event="can"):
+    """every frame of can or sendcan: t, address, src (bus; 128 + bus sent, 192 + bus rejected by safety), data as a
+    little-endian uint64 of its first 8 bytes"""
+    capacity = len(self.raw) // 16
+    times = np.empty(capacity, np.uint64)
+    addr = np.empty(capacity, np.uint32)
+    src = np.empty(capacity, np.uint8)
+    dat = np.empty(capacity, np.uint64)
+    used = ct.c_size_t()
+    err = native.rlog_can(self.raw, len(self.raw), int(event == "sendcan"), capacity, times.ctypes.data,
+                          addr.ctypes.data, src.ctypes.data, dat.ctypes.data, ct.byref(used))
+    if err:
+      raise ValueError(err.decode())
+    n = used.value
+    return times[:n] / 1e9, addr[:n], src[:n], dat[:n]
+
+
+def picked(raw, want):
+  """times (ns), keys (src * 2048 + address) and payloads of 8-byte frames of `want` [(src, address)], and the
+  first CAN batch time"""
+  capacity = len(raw) // 16
+  keys_in = (ct.c_uint32 * len(want))(*[s * 2048 + a for s, a in want])
+  times, vals = np.empty(capacity, np.uint64), np.empty(capacity, np.uint64)
+  keys = np.empty(capacity, np.uint32)
+  span, used = (ct.c_uint64 * 2)(), ct.c_size_t()
+  err = native.rlog_picked(raw, len(raw), capacity, keys_in, len(want), times.ctypes.data, vals.ctypes.data,
+                           keys.ctypes.data, span, ct.byref(used))
+  if err:
+    raise ValueError(err.decode())
+  n = used.value
+  return times[:n], keys[:n], vals[:n], span[0]
