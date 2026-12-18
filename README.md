@@ -2,7 +2,6 @@
 
 Fast, scriptable reading of openpilot rlogs at scale: CAN decoded through the car's DBCs, and any openpilot message
 by name, over your own routes and [commaCarSegments](https://huggingface.co/datasets/commaai/commaCarSegments).
-The design is in [DESIGN.md](DESIGN.md).
 
 Status: the reader (Cap'n Proto C++ with cereal's schema compiled in), its Python wrapper, and CAN decoding through
 a DBC. DBC selection from the log, routes and commaCarSegments queries come next.
