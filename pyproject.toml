@@ -9,6 +9,7 @@ authors = [{name = "Louie Lu", email = "git@louie.lu"}]
 requires-python = ">= 3.12"
 # opendbc and cereal come from the openpilot checkout (OPENPILOT_ROOT), not from here
 dependencies = [
+  "click >= 8.1",
   "numpy >= 2.0",
   "zstandard",
 ]

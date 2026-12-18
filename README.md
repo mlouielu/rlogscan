@@ -19,7 +19,10 @@ scons -u cereal
 
 # here: build the reader with openpilot's venv python
 $OPENPILOT_ROOT/.venv/bin/python build.py
-$OPENPILOT_ROOT/.venv/bin/python -m rlogscan.cli info
+
+# the CLI, in this repo's own venv
+uv sync
+.venv/bin/rlogscan info
 ```
 
 Rebuild after cereal changes: the reader warns on import when the cereal it was built from differs from the
