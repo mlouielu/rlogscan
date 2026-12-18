@@ -56,8 +56,9 @@ Decoding imports the checkout's opendbc, which imports pycapnp: this repo's venv
 
 The tests compare the reader with openpilot's LogReader and the decoder with opendbc's CANParser, value by value,
 on public commaCarSegments segments only.
-The segments download once from Hugging Face into the CCS cache (`RLOGSCAN_CCS`, default `~/.cache/rlogscan/ccs`;
-an existing local copy of the dataset, in its `segments/<dongle>/<route>/<segment>/rlog.zst` layout, works as it is).
+The segments download once from Hugging Face into the directory `RLOGSCAN_CCS` names, which is required (there is
+no default path); an existing local copy of the dataset, in its `segments/<dongle>/<route>/<segment>/rlog.zst`
+layout, works as it is. huggingface_hub's own state goes under it too (`.cache/huggingface`), unless `HF_HOME` is set.
 
 ```sh
 uv sync --group test
@@ -69,8 +70,6 @@ RLOGSCAN_CCS=<dir> .venv/bin/python -m pytest
 - Compiling needs `/usr/include` readable (start the session with `--read /usr/include`) and a writable `TMPDIR`
   for the compiler.
 - uv's default cache may be unreadable: set `UV_CACHE_DIR` to a writable directory.
-- huggingface_hub's Xet transfers log under `~/.cache/huggingface` and print errors when they can't: set `HF_HOME`
-  to a writable directory.
 - Without a writable temp dir, Python falls back to the current directory (pytest's `pytest-of-<user>/` lands in
   the repo): set `TMPDIR` to a writable directory.
 - openpilot's pinned pycapnp 2.1.0 aborts on schema load in the sandbox (capnproto < 1.2 opens `/` without an O_PATH

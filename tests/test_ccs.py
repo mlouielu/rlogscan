@@ -41,6 +41,15 @@ def test_download_reports_each_failure(tmp_path, monkeypatch):
   assert failed == {"bad/route/2": "OSError: 404"}
 
 
+def test_download_path_is_required(tmp_path, monkeypatch):
+  monkeypatch.delenv("RLOGSCAN_CCS", raising=False)
+  with pytest.raises(ValueError, match="no CCS download path"):
+    ccs.cache_root()
+  assert ccs.cache_root(tmp_path) == tmp_path
+  monkeypatch.setenv("RLOGSCAN_CCS", str(tmp_path / "env"))
+  assert ccs.cache_root() == tmp_path / "env"
+
+
 def test_segment_names_are_dongle_route_segment():
   with pytest.raises(ValueError):
     ccs.local_path("dongle/route")
