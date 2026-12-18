@@ -37,6 +37,16 @@ t, a = log.get("carControl", ["torque"], path=["actuators"])
 t, a = log.get("onroadEvents", ["name"], path=[ALL])   # one row per list element
 ```
 
+## Tests
+
+The tests compare the reader with openpilot's LogReader, value by value, on public commaCarSegments segments only.
+The segments download once into the CCS cache (`RLOGSCAN_CCS`, default `~/.cache/rlogscan/ccs`; an existing local
+copy of the CCS repo works as it is).
+
+```sh
+RLOGSCAN_CCS=<dir> $OPENPILOT_ROOT/.venv/bin/python -m pytest
+```
+
 ## In a sandbox (nono)
 
 - Compiling needs `/usr/include` readable (start the session with `--read /usr/include`) and a writable `TMPDIR`

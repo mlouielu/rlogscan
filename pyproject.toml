@@ -26,6 +26,9 @@ packages = ["rlogscan"]
 [tool.setuptools.package-data]
 rlogscan = ["_rlog_capnp.so"]
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
 [tool.ruff]
 indent-width = 2
 line-length = 120
