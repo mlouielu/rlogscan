@@ -1,0 +1,183 @@
+"""A platform's commaCarSegments segments: downloaded once, mapped in parallel, checked message by message.
+
+  cx5 = CarSegments("MAZDA_CX5_2022", root="/data/ccs")      # root, or RLOGSCAN_CCS; or a list of platforms
+  cx5 = CarSegments("MAZDA_CX5_2022", n=200, seed=0)         # a sample: n segments, the first n without a seed
+  failed = cx5.download()                                     # {segment: error}; present files are skipped
+  results, errors = cx5.map(fn)                               # fn(Segment) for every downloaded segment
+  chk = cx5.check("CRZ_CTRL", src=0)                          # chk.summary, chk.signals, chk.per_segment
+  print(chk.markdown())
+
+map runs in threads (the reader and zstd release the GIL), 8 by default, past which it gets no faster; a segment
+whose fn raises is reported in errors, the others go on. check summarises each segment's rows of the message (as
+Route.msg gives them, its DBCs chosen from the segment's own carParams unless dbc= overrides) and combines them:
+frames, checksum pass rate, counter continuity, the worst segment, and per signal its range, the share of segments
+where it changes, and its values when there are few. Results cite public segment names (dongle/route/segment).
+"""
+import random
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from rlogscan import ccs
+from rlogscan.route import Route, Segment
+from rlogscan.table import Table
+
+WORKERS = 8
+MAX_VALUES = 64  # distinct values kept per signal; past it only "many"
+
+
+class CarSegments:
+  def __init__(self, platforms, root=None, n=None, seed=None, dbc=None, segments=None):
+    self.platforms = [platforms] if isinstance(platforms, str) else list(platforms)
+    self.root = ccs.cache_root(root)
+    self.dbc = dbc
+    db = ccs.database(root)
+    unknown = [p for p in self.platforms if p not in db]
+    if unknown:
+      raise KeyError(f"not in the CCS index: {unknown}")
+    self.platform_of = {s: p for p in self.platforms for s in db[p]}
+    names = list(self.platform_of)
+    if segments is not None:
+      missing = [s for s in segments if s not in self.platform_of]
+      if missing:
+        raise ValueError(f"not {', '.join(self.platforms)} segments in the CCS index: {missing}")
+      names = list(segments)
+    if n is not None:
+      names = names[:n] if seed is None else random.Random(seed).sample(names, min(n, len(names)))
+    self.segments = names
+
+  def __len__(self) -> int:
+    return len(self.segments)
+
+  def download(self, workers=ccs.WORKERS) -> dict[str, str]:
+    return ccs.download(self.segments, self.root, workers=workers)[1]
+
+  def present(self) -> list[str]:
+    return [s for s in self.segments if ccs.local_path(s, self.root).is_file()]
+
+  def map(self, fn, workers=WORKERS) -> tuple[dict, dict[str, str]]:
+    """fn(Segment) for every downloaded segment: ({segment: result}, {segment: error})"""
+    names = self.present()
+
+    def one(name):
+      try:
+        return name, fn(Segment(ccs.local_path(name, self.root), self.dbc)), None
+      except Exception as e:  # noqa: BLE001 - reported per segment, the others go on
+        return name, None, f"{type(e).__name__}: {e}"
+
+    results, errors = {}, {}
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+      for name, result, error in pool.map(one, names):
+        if error is None:
+          results[name] = result
+        else:
+          errors[name] = error
+    return results, errors
+
+  def check(self, message, src=None, dbc=None, workers=WORKERS) -> "Check":
+    results, errors = self.map(lambda seg: _summarise(Route([seg.path], seg.dbc).msg(message, src, dbc)), workers)
+    return Check.combine(message, src, results, errors, self.platform_of)
+
+
+def _summarise(tab: Table) -> dict:
+  signals = [k for k in tab.names if k not in ("t", "segment", "src", "_row", "checksum_ok", "counter_ok")]
+  out = {"rows": len(tab), "srcs": sorted(set(tab["src"].tolist())), "meta": tab.meta, "signals": {}}
+  for k in ("checksum_ok", "counter_ok"):
+    if k in tab:
+      out[k] = int(tab[k].sum())
+  for k in signals:
+    v = tab[k][~np.isnan(tab[k])]
+    values = np.unique(v)
+    out["signals"][k] = {"min": float(v.min()) if len(v) else np.nan, "max": float(v.max()) if len(v) else np.nan,
+                         "changes": len(values) > 1, "values": values.tolist() if len(values) <= MAX_VALUES else None}
+  return out
+
+
+def _objects(items: list) -> np.ndarray:
+  """a 1-d object array of the items, lists kept whole (np.array would make lists of one length a 2-d array)"""
+  out = np.empty(len(items), object)
+  for i, x in enumerate(items):
+    out[i] = x
+  return out
+
+
+def _rate(ok, rows):
+  return ok / rows if rows else np.nan
+
+
+@dataclass
+class Check:
+  message: str
+  summary: dict
+  signals: Table
+  per_segment: Table
+  errors: dict[str, str] = field(default_factory=dict)
+  meta: dict = field(default_factory=dict)
+
+  @classmethod
+  def combine(cls, message, src, results: dict[str, dict], errors: dict[str, str], platform_of) -> "Check":
+    names = sorted(results)
+    seen = [s for s in names if results[s]["rows"]]
+    rows = np.array([results[s]["rows"] for s in names], np.int64)
+
+    def column(key):
+      return np.array([_rate(results[s][key], results[s]["rows"]) if key in results[s] else np.nan for s in names])
+
+    per_segment = Table({"segment": np.array(names, object), "platform": np.array([platform_of[s] for s in names],
+                                                                                 object),
+                         "rows": rows, "checksum_ok": column("checksum_ok"), "counter_ok": column("counter_ok")})
+
+    summary = {"message": message, "src": src, "segments": len(names), "with_message": len(seen),
+               "frames": int(rows.sum()), "errors": len(errors)}
+    for key in ("checksum_ok", "counter_ok"):
+      ok = sum(results[s].get(key, 0) for s in seen)
+      has = [s for s in seen if key in results[s]]
+      summary[key] = _rate(ok, sum(results[s]["rows"] for s in has)) if has else None
+    worst = None  # (its lower rate of the two, segment), for a segment below 100 %
+    for i, name in enumerate(names):
+      r = [x for x in (per_segment["checksum_ok"][i], per_segment["counter_ok"][i]) if not np.isnan(x)]
+      if rows[i] and r and min(r) < 1 and (worst is None or min(r) < worst[0]):
+        worst = (min(r), name)
+    summary["worst"], summary["worst_ok"] = (worst[1], worst[0]) if worst else (None, None)
+
+    sig_names = list(results[seen[0]]["signals"]) if seen else []
+    sigs = {"signal": [], "min": [], "max": [], "changes": [], "values": []}
+    for k in sig_names:
+      per = [results[s]["signals"][k] for s in seen]
+      values = None if any(p["values"] is None for p in per) else sorted(set().union(*(p["values"] for p in per)))
+      sigs["signal"].append(k)
+      sigs["min"].append(np.nanmin([p["min"] for p in per]))
+      sigs["max"].append(np.nanmax([p["max"] for p in per]))
+      sigs["changes"].append(sum(p["changes"] for p in per) / len(per))
+      sigs["values"].append(values if values is not None and len(values) <= MAX_VALUES else None)
+    signals = Table({k: _objects(v) if k in ("signal", "values") else np.array(v, np.float64) for k, v in sigs.items()})
+
+    first = results[seen[0]]["meta"] if seen else {}
+    meta = {k: first.get(k) for k in ("message", "dbc", "opendbc_commit", "cereal")}
+    meta["platforms"] = sorted({platform_of[s] for s in names})
+    meta["segments"] = names
+    return cls(first.get("message", message), summary, signals, per_segment, dict(errors), meta)
+
+  def markdown(self, max_values=8) -> str:
+    s = self.summary
+
+    def pct(r):
+      return "n/a" if r is None or np.isnan(r) else f"{100 * r:.2f} %"
+
+    lines = [f"**{self.message}** on {', '.join(self.meta['platforms'])}: {s['with_message']} of {s['segments']} "
+             f"segments, {s['frames']} frames" + (f" (src {s['src']})" if s["src"] is not None else ""),
+             "", f"checksum ok {pct(s['checksum_ok'])}, counter continuous {pct(s['counter_ok'])}"
+             + (f", worst `{s['worst']}` ({pct(s['worst_ok'])})" if s["worst"] else "")
+             + (f"; {s['errors']} errors" if s["errors"] else ""),
+             "", "| signal | min | max | changes in | values |", "|---|---|---|---|---|"]
+    for i, name in enumerate(self.signals["signal"]):
+      values = self.signals["values"][i]
+      shown = "many" if values is None else ", ".join(f"{v:g}" for v in values[:max_values]) + (
+        ", ..." if len(values) > max_values else "")
+      lines.append(f"| {name} | {self.signals['min'][i]:g} | {self.signals['max'][i]:g} | "
+                   f"{pct(self.signals['changes'][i])} | {shown} |")
+    dbcs = ", ".join(f"{d['name']} ({d['sha256'][:12]})" for d in self.meta.get("dbc") or [])
+    commit = (self.meta.get("opendbc_commit") or "?")[:12]
+    lines += ["", f"DBC {dbcs}, opendbc {commit}, {len(self.meta['segments'])} CCS segments"]
+    return "\n".join(lines)
