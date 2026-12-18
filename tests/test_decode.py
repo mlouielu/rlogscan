@@ -1,0 +1,131 @@
+"""The numpy decoder against opendbc: Signal.get_raw_value on random frames, and CANParser on CCS segments."""
+import math
+
+import numpy as np
+import pytest
+
+from rlogscan import env
+from rlogscan.decode import decode, load_dbc, raw_values
+from rlogscan.reader import Frames, Log
+
+DBCS = ["mazda_2017", "mazda_radar", "toyota_nodsu_pt_generated", "toyota_tss2_adas"]
+
+
+def frames(address, dats, lengths, src=0, t=None):
+  n = len(dats)
+  return Frames(np.arange(n, dtype=np.float64) if t is None else t, np.full(n, address, np.uint32),
+                np.full(n, src, np.uint8), np.array(dats, np.uint64), np.array(lengths, np.uint8))
+
+
+def reference(sig, data: bytes) -> int:
+  """CANParser's value before factor and offset"""
+  v = sig.get_raw_value(data)
+  if sig.is_signed:
+    v -= ((v >> (sig.size - 1)) & 0x1) * (1 << sig.size)
+  return v
+
+
+def platform_dbcs(platform):
+  env.use_openpilot()
+  from opendbc.car.values import PLATFORMS
+  return list(PLATFORMS[platform].config.dbc_dict.values())
+
+
+@pytest.fixture(scope="module")
+def log(segment):
+  return Log(segment.path)
+
+
+@pytest.mark.parametrize("dbc_name", DBCS)
+def test_random_frames_match_opendbc(dbc_name):
+  dbc = load_dbc(dbc_name)
+  rng = np.random.default_rng(0)
+  n = 400
+  dats = rng.integers(0, 2**64, n, dtype=np.uint64, endpoint=False)
+  lengths = rng.integers(0, 9, n)
+  lengths[:n // 2] = 8  # mostly full frames, as on the road
+  data = [int(d).to_bytes(8, "little")[:k] for d, k in zip(dats.tolist(), lengths.tolist(), strict=True)]
+  for msg in dbc.msgs.values():
+    f = frames(msg.address, dats, lengths)
+    cols = decode(f, dbc, msg.name, src=0)
+    for sig in msg.sigs.values():
+      raw = raw_values(sig, f.dat, f.length)
+      expect_raw = [reference(sig, d) for d in data]
+      assert raw.tolist() == expect_raw, f"{dbc_name} {msg.name}.{sig.name}"  # ints: 64-bit signals exceed float64
+      np.testing.assert_array_equal(cols[sig.name], [v * sig.factor + sig.offset for v in expect_raw])
+
+
+def test_signals_match_canparser(segment, log):
+  env.use_openpilot()
+  from opendbc.can.parser import CANParser
+  f = log.can()
+  strings = [(m.logMonoTime, [(c.address, c.dat, c.src) for c in m.can]) for m in segment.msgs if m.which() == "can"]
+  compared = 0
+  for dbc_name in platform_dbcs(segment.platform):
+    dbc = load_dbc(dbc_name)
+    for src in np.unique(f.src).tolist():
+      present = set(np.unique(f.address[f.src == src]).tolist())
+      msgs = [m for a, m in dbc.msgs.items() if a in present]
+      if not msgs:
+        continue
+      parser = CANParser(dbc_name, [(m.name, math.nan) for m in msgs], src)
+      for st in parser.message_states.values():  # every frame's values, as decode gives them
+        st.ignore_checksum = st.ignore_counter = True
+      parser.update(strings)
+      for m in msgs:
+        cols = decode(f, dbc, m.name, src)
+        st = parser.message_states[m.address]
+        for i, sig in enumerate(st.signals):
+          np.testing.assert_array_equal(cols[sig.name], st.all_vals[i], err_msg=f"{dbc_name} src {src} {m.name}")
+        compared += 1
+  assert compared > 20
+
+
+# per platform: its pt DBC, how many of its messages with a computed checksum the segment has at least, and one of
+# them to corrupt in byte 0, which every one of these checksums covers
+CHECKSUMS = {
+  "MAZDA_CX5_2022": ("mazda_2017", 1, "ENGINE_DATA"),
+  "TOYOTA_RAV4_TSS2": ("toyota_nodsu_pt_generated", 5, "STEER_TORQUE_SENSOR"),
+}
+
+
+def test_checksum_ok_on_the_road_and_fails_on_corruption(segment, log):
+  dbc_name, at_least, corrupt = CHECKSUMS[segment.platform]
+  dbc = load_dbc(dbc_name)
+  f = log.can()
+  checked = 0
+  for msg in dbc.msgs.values():
+    if not any(s.calc_checksum for s in msg.sigs.values()):
+      continue
+    cols = decode(f, dbc, msg.name, src=0)
+    if len(cols["t"]) == 0:
+      continue
+    assert cols["checksum_ok"].all(), msg.name
+    checked += 1
+  assert checked >= at_least
+
+  msg = dbc.name_to_msg[corrupt]
+  sel = (f.src == 0) & (f.address == msg.address)
+  bad = f._replace(dat=np.where(sel, f.dat ^ np.uint64(1), f.dat))  # flip a bit of byte 0, outside the checksum
+  assert not decode(bad, dbc, msg.name, src=0)["checksum_ok"].any()
+
+
+def test_counter_ok():
+  env.use_openpilot()
+  from opendbc.can.packer import CANPacker
+  dbc_name = "toyota_nodsu_pt_generated"
+  dbc = load_dbc(dbc_name)
+  msg = next(m for m in dbc.msgs.values() if any(s.name == "COUNTER" for s in m.sigs.values()))
+  packer = CANPacker(dbc_name)
+  counters = [0, 1, 2, 3, 5, 6, 6, 7]
+  dats = [packer.make_can_msg(msg.name, 0, {"COUNTER": c})[1] for c in counters]
+  f = frames(msg.address, [int.from_bytes(bytes(d[:8]).ljust(8, b"\0"), "little") for d in dats],
+             [len(d) for d in dats])
+  cols = decode(f, dbc, msg.name, src=0)
+  np.testing.assert_array_equal(cols["COUNTER"], counters)
+  np.testing.assert_array_equal(cols["counter_ok"], [True, True, True, True, False, True, False, True])
+
+
+def test_unknown_message_fails():
+  with pytest.raises(KeyError):
+    decode(frames(0, [], []), load_dbc("mazda_2017"), "NOT_A_MESSAGE", src=0)
