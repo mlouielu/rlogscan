@@ -82,6 +82,11 @@ class Segment:
     return self._load()[2]
 
 
+def _label(message: str | int) -> str:
+  """a message as asked for: its name, or its address in hex"""
+  return hex(message) if isinstance(message, int) else repr(message)
+
+
 def _definition(m) -> tuple:
   """what decoding a message depends on: its address, size, and every signal's layout"""
   return m.address, m.size, tuple(sorted((s.name, s.start_bit, s.size, s.is_little_endian, s.is_signed, s.factor,
@@ -121,14 +126,14 @@ class Route:
           except KeyError:
             continue
     if not found:
-      raise KeyError(f"no selected DBC defines {message!r}" + (f" on src {src}" if src is not None else "")
+      raise KeyError(f"no selected DBC defines {_label(message)}" + (f" on src {src}" if src is not None else "")
                      + (f" in {dbc}" if dbc else ""))
     # a definition without signals (a placeholder, as mazda_radar's CRZ_INFO) doesn't count next to a real one
     if any(m.sigs for *_, m in found):
       found = [f for f in found if f[4].sigs]
     if len({_definition(m) for *_, m in found}) > 1:
       defs = ", ".join(sorted({f"{m.name} in {source.name}" for _, _, source, _, m in found}))
-      raise ValueError(f"{message!r} is defined differently by several DBCs ({defs}): pick one with dbc=")
+      raise ValueError(f"{_label(message)} is defined differently by several DBCs ({defs}): pick one with dbc=")
     # identical definitions in several DBCs on one src: each frame decoded once, from the first
     first: dict[tuple[int, int], Source] = {}
     for i, s, source, _, _ in found:
