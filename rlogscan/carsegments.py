@@ -192,5 +192,5 @@ class Check:
                    f"{pct(self.signals['changes'][i])} | {shown} |")
     dbcs = ", ".join(f"{d['name']} ({d['sha256'][:12]})" for d in self.meta.get("dbc") or [])
     commit = (self.meta.get("opendbc_commit") or "?")[:12]
-    lines += ["", f"DBC {dbcs}, opendbc {commit}, {len(self.meta['segments'])} CCS segments"]
+    lines += ["", f"DBC {dbcs}, opendbc {commit}, {len(self.meta['segments'])} segments"]
     return "\n".join(lines)
