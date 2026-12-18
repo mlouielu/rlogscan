@@ -36,22 +36,23 @@ def test_built_from_this_cereal():
 def test_can(segment, log, which):
   _, msgs = segment
   frames = [(m.logMonoTime, c) for m in only(msgs, which) for c in getattr(m, which)]
-  t, addr, src, dat = log.can(which)
+  t, addr, src, dat, length = log.can(which)
   assert len(t) == len(frames)
   np.testing.assert_array_equal(t, seconds([mt for mt, _ in frames]))
   np.testing.assert_array_equal(addr, [c.address for _, c in frames])
   np.testing.assert_array_equal(src, [c.src for _, c in frames])
   np.testing.assert_array_equal(dat, np.array([first8(c.dat) for _, c in frames], np.uint64))
+  np.testing.assert_array_equal(length, [len(c.dat) for _, c in frames])
 
 
 def test_can_has_echoes(log):
-  _, _, src, _ = log.can()
+  src = log.can().src
   assert (src >= 128).any()
 
 
 def test_picked(segment, log):
   _, msgs = segment
-  _, addr, src, _ = log.can()
+  _, addr, src, _, _ = log.can()
   # the two busiest (src, address), one of them an echo of a sent frame
   pairs, counts = np.unique(np.stack([src.astype(np.uint32), addr]), axis=1, return_counts=True)
   order = np.argsort(-counts)
@@ -112,7 +113,7 @@ def test_all_elements(segment, log):
 
 
 def test_all_on_can_matches_frames(log):
-  t, addr, src, _ = log.can()
+  t, addr, src, _, _ = log.can()
   t2, a = log.get("can", ["address", "src"], path=[ALL])
   np.testing.assert_array_equal(t2, t)
   np.testing.assert_array_equal(a, np.stack([addr, src], axis=1))

@@ -34,7 +34,7 @@ checkout's, and `rlogscan info` exits 1.
 from rlogscan.reader import Log, ALL
 
 log = Log("rlog.zst")
-t, addr, src, dat = log.can()                           # every CAN frame, dat = first 8 bytes as a uint64
+t, addr, src, dat, length = log.can()                   # every CAN frame, dat = first 8 bytes as a uint64
 t, a = log.get("carState", ["vEgo", "aEgo"])
 t, a = log.get("carControl", ["torque"], path=["actuators"])
 t, a = log.get("onroadEvents", ["name"], path=[ALL])   # one row per list element
