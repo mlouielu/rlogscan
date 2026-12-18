@@ -11,6 +11,9 @@ requires-python = ">= 3.12"
 dependencies = [
   "click >= 8.1",
   "numpy >= 2.0",
+  # opendbc imports it; 2.3 is the first whose capnproto has an O_PATH fallback (2.1 aborts in sandboxes)
+  "pycapnp >= 2.3",
+  "requests",
   "zstandard",
 ]
 
@@ -33,3 +36,10 @@ testpaths = ["tests"]
 [tool.ruff]
 indent-width = 2
 line-length = 120
+
+[dependency-groups]
+# tqdm: openpilot's LogReader, the tests' reference, imports it
+test = [
+  "pytest",
+  "tqdm",
+]

@@ -50,7 +50,7 @@ cols = decode(log.can(), dbc, "ENGINE_DATA", src=0)
 cols["t"], cols["SPEED"], cols["checksum_ok"]           # also counter_ok when the message has a counter
 ```
 
-Decoding imports opendbc, which imports pycapnp, so it runs in openpilot's venv, not this repo's.
+Decoding imports the checkout's opendbc, which imports pycapnp: this repo's venv has it (>= 2.3).
 
 ## Tests
 
@@ -60,7 +60,8 @@ The segments download once into the CCS cache (`RLOGSCAN_CCS`, default `~/.cache
 copy of the CCS repo works as it is).
 
 ```sh
-RLOGSCAN_CCS=<dir> $OPENPILOT_ROOT/.venv/bin/python -m pytest
+uv sync --group test
+RLOGSCAN_CCS=<dir> .venv/bin/python -m pytest
 ```
 
 ## In a sandbox (nono)
@@ -68,14 +69,11 @@ RLOGSCAN_CCS=<dir> $OPENPILOT_ROOT/.venv/bin/python -m pytest
 - Compiling needs `/usr/include` readable (start the session with `--read /usr/include`) and a writable `TMPDIR`
   for the compiler.
 - uv's default cache may be unreadable: set `UV_CACHE_DIR` to a writable directory.
+- Without a writable temp dir, Python falls back to the current directory (pytest's `pytest-of-<user>/` lands in
+  the repo): set `TMPDIR` to a writable directory.
 - openpilot's pinned pycapnp 2.1.0 aborts on schema load in the sandbox (capnproto < 1.2 opens `/` without an O_PATH
-  fallback). For LogReader, cereal and the tests, side-install pycapnp 2.3.0 and put it first on `PYTHONPATH`,
-  leaving the venv's pin alone:
-
-  ```sh
-  uv pip install --python $OPENPILOT_ROOT/.venv/bin/python --target <dir>/pycapnp230 pycapnp==2.3.0
-  PYTHONPATH=<dir>/pycapnp230 $OPENPILOT_ROOT/.venv/bin/python ...
-  ```
+  fallback), so use this repo's venv (pycapnp >= 2.3) for decoding and the tests; openpilot's venv only builds the
+  reader. Leave its pin alone: the device's Python ships in AGNOS.
 - Heredocs may fail (no writable temp dir for the shell); write files with an editor.
 
 ## License
