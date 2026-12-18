@@ -2,10 +2,11 @@
 // itself and every field is found by name in cereal's compiled-in schema, so no hand-kept offsets and no schema file
 // read at runtime.
 //
-//   rlog_can      every frame of Event.can (or sendcan): time, address, src, first 8 data bytes
+//   rlog_can      every frame of Event.can (or sendcan): time, address, src, first 8 data bytes, data length
 //   rlog_picked   only the (src, address) pairs asked for, 8-byte frames
 //   rlog_fields   any Event member's fields by name, down a path of struct / list fields (the dynamic API)
 //   rlog_cereal_hash  the hash of the cereal C++ this was built from (RLOGSCAN_CEREAL_HASH, set by build.py)
+//   rlog_abi      the version of these signatures
 //
 // Build: see build.py
 #include <cmath>
@@ -123,8 +124,11 @@ extern "C" {
 
 const char *rlog_cereal_hash() { return RLOGSCAN_CEREAL_HASH; }
 
+// bumped on every change of these functions' signatures, so reader.py refuses a stale build instead of crashing
+int rlog_abi() { return 2; }
+
 const char *rlog_can(const unsigned char *buf, size_t bytes, int sendcan, size_t capacity, uint64_t *times,
-                     uint32_t *address, uint8_t *src, uint64_t *dat, size_t *used) {
+                     uint32_t *address, uint8_t *src, uint64_t *dat, uint8_t *len, size_t *used) {
   size_t n = 0;
   try {
     each_event(buf, bytes, [&](cereal::Event::Reader ev) {
@@ -137,7 +141,9 @@ const char *rlog_can(const unsigned char *buf, size_t bytes, int sendcan, size_t
         times[n] = t;
         address[n] = c.getAddress();
         src[n] = c.getSrc();
-        dat[n] = first8(c.getDat());
+        auto d = c.getDat();
+        dat[n] = first8(d);
+        len[n] = d.size() < 255 ? d.size() : 255;
         ++n;
       }
     });

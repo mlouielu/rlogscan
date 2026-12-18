@@ -7,7 +7,7 @@ every pointer checked by capnp. No pycapnp.
   t, a = log.get("modelV2", [("y", 0), ("y", 10)], path=[("laneLines", 1)])
   t, a = log.get("modelV2", [("laneLineProbs", 1)])
   t, a = log.get("onroadEvents", ["name"], path=[ALL])   # one row per event, NaN for none
-  t, addr, src, dat = log.can()                           # every frame, dat = first 8 bytes as a little-endian uint64
+  t, addr, src, dat, length = log.can()                   # every frame, dat = first 8 bytes as a little-endian uint64
   picked(raw, [(0, 0x21B)])                               # only these (src, address), 8-byte frames
 
 t is seconds of logMonoTime, a is float64 [rows, fields]. A field is a name (a number, bool or enum) or (name, i) for
@@ -18,20 +18,24 @@ Build: build.py
 import ctypes as ct
 import warnings
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
 from rlogscan import env
 
 LIB = Path(__file__).resolve().parent / "_rlog_capnp.so"
+ABI = 2  # csrc/rlog_capnp.cc's rlog_abi()
 ALL = "all"
 
 if not LIB.exists():
   raise ImportError(f"{LIB} is not built: run build.py with openpilot's venv python")
 native = ct.CDLL(str(LIB))
+if not hasattr(native, "rlog_abi") or native.rlog_abi() != ABI:
+  raise ImportError(f"{LIB} is from an older rlogscan: rerun build.py")
 native.rlog_cereal_hash.argtypes = []
 native.rlog_cereal_hash.restype = ct.c_char_p
-native.rlog_can.argtypes = [ct.c_char_p, ct.c_size_t, ct.c_int, ct.c_size_t] + [ct.c_void_p] * 5
+native.rlog_can.argtypes = [ct.c_char_p, ct.c_size_t, ct.c_int, ct.c_size_t] + [ct.c_void_p] * 6
 native.rlog_can.restype = ct.c_char_p
 native.rlog_picked.argtypes = [ct.c_char_p, ct.c_size_t, ct.c_size_t, ct.c_void_p, ct.c_size_t] + [ct.c_void_p] * 5
 native.rlog_picked.restype = ct.c_char_p
@@ -85,21 +89,30 @@ class Log:
     n = used.value
     return times[:n] / 1e9, out[:n].copy()
 
-  def can(self, event="can"):
-    """every frame of can or sendcan: t, address, src (bus; 128 + bus sent, 192 + bus rejected by safety), data as a
-    little-endian uint64 of its first 8 bytes"""
+  def can(self, event="can") -> "Frames":
+    """every frame of can or sendcan"""
     capacity = len(self.raw) // 16
     times = np.empty(capacity, np.uint64)
     addr = np.empty(capacity, np.uint32)
     src = np.empty(capacity, np.uint8)
     dat = np.empty(capacity, np.uint64)
+    length = np.empty(capacity, np.uint8)
     used = ct.c_size_t()
     err = native.rlog_can(self.raw, len(self.raw), int(event == "sendcan"), capacity, times.ctypes.data,
-                          addr.ctypes.data, src.ctypes.data, dat.ctypes.data, ct.byref(used))
+                          addr.ctypes.data, src.ctypes.data, dat.ctypes.data, length.ctypes.data, ct.byref(used))
     if err:
       raise ValueError(err.decode())
     n = used.value
-    return times[:n] / 1e9, addr[:n], src[:n], dat[:n]
+    return Frames(times[:n] / 1e9, addr[:n], src[:n], dat[:n], length[:n])
+
+
+class Frames(NamedTuple):
+  """CAN frames, one row each"""
+  t: np.ndarray        # seconds of logMonoTime
+  address: np.ndarray  # uint32
+  src: np.ndarray      # uint8: the bus; 128 + bus sent by openpilot, 192 + bus rejected by safety
+  dat: np.ndarray      # uint64: the first 8 data bytes, little-endian (byte 0 lowest), zero-padded
+  length: np.ndarray   # uint8: the data length in bytes (255 for 255 and more)
 
 
 def picked(raw, want):

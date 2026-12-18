@@ -21,7 +21,7 @@ def first8(dat):
 
 @pytest.fixture(scope="module")
 def log(segment):
-  return Log(segment[0])
+  return Log(segment.path)
 
 
 def only(msgs, which):
@@ -34,24 +34,25 @@ def test_built_from_this_cereal():
 
 @pytest.mark.parametrize("which", ["can", "sendcan"])
 def test_can(segment, log, which):
-  _, msgs = segment
+  msgs = segment.msgs
   frames = [(m.logMonoTime, c) for m in only(msgs, which) for c in getattr(m, which)]
-  t, addr, src, dat = log.can(which)
+  t, addr, src, dat, length = log.can(which)
   assert len(t) == len(frames)
   np.testing.assert_array_equal(t, seconds([mt for mt, _ in frames]))
   np.testing.assert_array_equal(addr, [c.address for _, c in frames])
   np.testing.assert_array_equal(src, [c.src for _, c in frames])
   np.testing.assert_array_equal(dat, np.array([first8(c.dat) for _, c in frames], np.uint64))
+  np.testing.assert_array_equal(length, [len(c.dat) for _, c in frames])
 
 
 def test_can_has_echoes(log):
-  _, _, src, _ = log.can()
+  src = log.can().src
   assert (src >= 128).any()
 
 
 def test_picked(segment, log):
-  _, msgs = segment
-  _, addr, src, _ = log.can()
+  msgs = segment.msgs
+  _, addr, src, _, _ = log.can()
   # the two busiest (src, address), one of them an echo of a sent frame
   pairs, counts = np.unique(np.stack([src.astype(np.uint32), addr]), axis=1, return_counts=True)
   order = np.argsort(-counts)
@@ -61,7 +62,7 @@ def test_picked(segment, log):
 
   expect = [(m.logMonoTime, c.src * 2048 + c.address, first8(c.dat)) for m in only(msgs, "can") for c in m.can
             if c.address < 2048 and c.src * 2048 + c.address in keys_want and len(c.dat) == 8]
-  times, keys, vals, start = picked(Log(segment[0]).raw, want)
+  times, keys, vals, start = picked(log.raw, want)
   np.testing.assert_array_equal(times, [e[0] for e in expect])
   np.testing.assert_array_equal(keys, [e[1] for e in expect])
   np.testing.assert_array_equal(vals, np.array([e[2] for e in expect], np.uint64))
@@ -69,7 +70,7 @@ def test_picked(segment, log):
 
 
 def test_scalars_enum_bool(segment, log):
-  _, msgs = segment
+  msgs = segment.msgs
   fields = ["wheelbase", "steerRatio", "steerControlType", "openpilotLongitudinalControl", "transmissionType"]
   cps = only(msgs, "carParams")
   t, a = log.get("carParams", fields)
@@ -79,7 +80,7 @@ def test_scalars_enum_bool(segment, log):
 
 
 def test_struct_path_and_list_elements(segment, log):
-  _, msgs = segment
+  msgs = segment.msgs
   cps = only(msgs, "carParams")
   _, a = log.get("carParams", [("kiBP", 0), ("kiV", 0), ("kiBP", "len"), ("kiV", 99)], path=["longitudinalTuning"])
   for row, m in zip(a, cps, strict=True):
@@ -89,7 +90,7 @@ def test_struct_path_and_list_elements(segment, log):
 
 
 def test_list_of_struct_element(segment, log):
-  _, msgs = segment
+  msgs = segment.msgs
   cps = only(msgs, "carParams")
   _, a = log.get("carParams", ["address", "bus", "ecu"], path=[("carFw", 0)])
   for row, m in zip(a, cps, strict=True):
@@ -101,7 +102,7 @@ def test_list_of_struct_element(segment, log):
 
 
 def test_all_elements(segment, log):
-  _, msgs = segment
+  msgs = segment.msgs
   fields = ["voltage", "ignitionLine", "pandaType", "safetyModel", "uptime"]
   ps = only(msgs, "pandaStates")
   rows = [(m.logMonoTime, p) for m in ps for p in m.pandaStates]
@@ -112,7 +113,7 @@ def test_all_elements(segment, log):
 
 
 def test_all_on_can_matches_frames(log):
-  t, addr, src, _ = log.can()
+  t, addr, src, _, _ = log.can()
   t2, a = log.get("can", ["address", "src"], path=[ALL])
   np.testing.assert_array_equal(t2, t)
   np.testing.assert_array_equal(a, np.stack([addr, src], axis=1))
