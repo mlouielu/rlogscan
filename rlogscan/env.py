@@ -62,7 +62,10 @@ def cereal_hash() -> str:
   return h.hexdigest()
 
 
+@cache
 def git_commit(repo: Path) -> str | None:
+  """HEAD of the repo, once per process: the opendbc code a process runs is what it imported, whatever the checkout
+  moves to later"""
   try:
     out = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True)
   except (OSError, subprocess.CalledProcessError):

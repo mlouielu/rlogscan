@@ -16,6 +16,7 @@ Every DBC is recorded as a Source: the name or path given, the file, the sha256 
 """
 import hashlib
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 
 from rlogscan import env
@@ -63,12 +64,13 @@ def source(name: str, why: str) -> Source:
   return Source(name, file, hashlib.sha256(text).hexdigest(), why)
 
 
+@cache
 def port_buses(platform: str, log_flags: int = 0,
-               openpilot_longitudinal: bool = False) -> tuple[list[tuple[str, str, int]], int]:
+               openpilot_longitudinal: bool = False) -> tuple[tuple[tuple[str, str, int], ...], int]:
   """(role, dbc name, bus) of every parser the platform's port sets up, and the CarParams flags it was given: the
   platform's own (this opendbc's) with the log's on top, since an older log may lack ones added since (a RAV4 TSS2
   CCS segment logs only HYBRID, not TSS2). role is the DBC's role in the platform's DBC dict (pt for the pt DBC also
-  on the camera bus), else the parser's own"""
+  on the camera bus), else the parser's own. Cached: the answer depends only on the arguments and the imported code"""
   env.use_openpilot()
   from opendbc.car import Bus
   from opendbc.car.car_helpers import interfaces
@@ -88,7 +90,7 @@ def port_buses(platform: str, log_flags: int = 0,
     entry = (role_of.get(p.dbc_name, role), p.dbc_name, p.bus)
     if entry not in out:
       out.append(entry)
-  return out, flags
+  return tuple(out), flags
 
 
 def _names(v) -> list[str]:
