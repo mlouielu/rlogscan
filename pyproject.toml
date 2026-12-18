@@ -10,10 +10,11 @@ requires-python = ">= 3.12"
 # opendbc and cereal come from the openpilot checkout (OPENPILOT_ROOT), not from here
 dependencies = [
   "click >= 8.1",
+  # CCS downloads; 0.23 is the first with local_dir downloads that keep the repo's layout and resume
+  "huggingface-hub >= 0.23",
   "numpy >= 2.0",
   # opendbc imports it; 2.3 is the first whose capnproto has an O_PATH fallback (2.1 aborts in sandboxes)
   "pycapnp >= 2.3",
-  "requests",
   "zstandard",
 ]
 
@@ -38,8 +39,9 @@ indent-width = 2
 line-length = 120
 
 [dependency-groups]
-# tqdm: openpilot's LogReader, the tests' reference, imports it
+# requests, tqdm: openpilot's LogReader, the tests' reference, imports them
 test = [
   "pytest",
+  "requests",
   "tqdm",
 ]
