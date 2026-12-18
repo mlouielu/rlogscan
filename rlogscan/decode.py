@@ -11,7 +11,12 @@ the previous frame's plus one, wrapping; True for the first frame). Both are com
 ignores them. A checksum is not ok when its function cannot run on the frame (too short), or the frame is longer than
 the 8 bytes the reader keeps. A signal reaching past byte 8 is NaN in frames longer than 8 bytes (CAN FD), for the
 same reason; in shorter ones the missing bytes read as zeros, as in opendbc.
+
+load_dbc warns (DBCLayoutWarning) once per DBC with signals running past their message's declared size, which opendbc
+accepts silently and reads as zeros: likely DBC bugs (layout_problems lists them).
 """
+import warnings
+
 import numpy as np
 
 from rlogscan import env
@@ -24,9 +29,35 @@ def _dbc_module():
   return dbc
 
 
+class DBCLayoutWarning(UserWarning):
+  """a DBC whose signals don't fit their messages"""
+
+
+def layout_problems(dbc) -> list[str]:
+  """signals whose bits run past their message's declared size; opendbc reads the missing bits as zeros"""
+  problems = []
+  for msg in dbc.msgs.values():
+    if msg.name == "VECTOR__INDEPENDENT_SIG_MSG":  # Vector's 0-byte holder of signals in no message, never sent
+      continue
+    for sig in msg.sigs.values():
+      last = max(sig.msb, sig.lsb) // 8  # the highest byte: msb's for Intel, lsb's for Motorola
+      if last >= msg.size:
+        problems.append(f"{msg.name}.{sig.name} reaches byte {last} of the {msg.size}-byte message")
+  return problems
+
+
 def load_dbc(name_or_path: str):
-  """opendbc's DBC (cached by opendbc), for a name in opendbc (generated ones included) or a .dbc path"""
-  return _dbc_module().DBC(str(name_or_path))
+  """opendbc's DBC (cached by opendbc), for a name in opendbc (generated ones included) or a .dbc path. Warns
+  (DBCLayoutWarning) when signals don't fit their messages, once per DBC"""
+  dbc = _dbc_module().DBC(str(name_or_path))
+  if dbc.name not in _checked:
+    _checked.add(dbc.name)
+    if problems := layout_problems(dbc):
+      warnings.warn(f"DBC {dbc.name}: {'; '.join(problems)}", DBCLayoutWarning, stacklevel=2)
+  return dbc
+
+
+_checked: set[str] = set()
 
 
 def find_message(dbc, message: str | int):
