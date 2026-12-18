@@ -7,6 +7,7 @@ every pointer checked by capnp. No pycapnp.
   t, a = log.get("modelV2", [("y", 0), ("y", 10)], path=[("laneLines", 1)])
   t, a = log.get("modelV2", [("laneLineProbs", 1)])
   t, a = log.get("onroadEvents", ["name"], path=[ALL])   # one row per event, NaN for none
+  t, s = log.text("carParams", "carFingerprint")         # a Text field: str, None where the path isn't there
   t, addr, src, dat, length = log.can()                   # every frame, dat = first 8 bytes as a little-endian uint64
   picked(raw, [(0, 0x21B)])                               # only these (src, address), 8-byte frames
 
@@ -25,7 +26,7 @@ import numpy as np
 from rlogscan import env
 
 LIB = Path(__file__).resolve().parent / "_rlog_capnp.so"
-ABI = 2  # csrc/rlog_capnp.cc's rlog_abi()
+ABI = 3  # csrc/rlog_capnp.cc's rlog_abi()
 ALL = "all"
 
 if not LIB.exists():
@@ -42,6 +43,9 @@ native.rlog_picked.restype = ct.c_char_p
 native.rlog_fields.argtypes = [ct.c_char_p, ct.c_size_t, ct.c_char_p, ct.c_char_p, ct.c_char_p, ct.c_size_t,
                                ct.c_void_p, ct.c_void_p, ct.c_void_p]
 native.rlog_fields.restype = ct.c_char_p
+native.rlog_text.argtypes = [ct.c_char_p, ct.c_size_t, ct.c_char_p, ct.c_char_p, ct.c_char_p, ct.c_size_t,
+                             ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_char_p, ct.c_size_t, ct.c_void_p]
+native.rlog_text.restype = ct.c_char_p
 
 BUILT_CEREAL_HASH = native.rlog_cereal_hash().decode()
 
@@ -72,13 +76,16 @@ class Log:
   def __init__(self, path=None, raw=None):
     self.raw = raw if raw is not None else decompress(path)
 
-  def get(self, event, fields, path=(), rows_per_event=1):
+  def _rows(self, path, rows_per_event):
+    """the path as the native side spells it, and a row capacity enough for it"""
     if list(path) == [ALL]:
-      path_s = "*"
-    else:
-      path_s = "/".join(s if isinstance(s, str) else f"{s[0]}[{s[1]}]" for s in path)
+      return "*", len(self.raw) // 16
+    path_s = "/".join(s if isinstance(s, str) else f"{s[0]}[{s[1]}]" for s in path)
+    return path_s, len(self.raw) // 24 * rows_per_event
+
+  def get(self, event, fields, path=(), rows_per_event=1):
+    path_s, capacity = self._rows(path, rows_per_event)
     fields_s = ",".join(f if isinstance(f, str) else f"{f[0]}[{f[1]}]" for f in fields)
-    capacity = len(self.raw) // 16 if path_s == "*" else len(self.raw) // 24 * rows_per_event
     times = np.empty(capacity, np.uint64)
     out = np.empty((capacity, len(fields)), np.float64)
     used = ct.c_size_t()
@@ -88,6 +95,24 @@ class Log:
       raise ValueError(err.decode())
     n = used.value
     return times[:n] / 1e9, out[:n].copy()
+
+  def text(self, event, field, path=(), rows_per_event=1) -> tuple[np.ndarray, list[str | None]]:
+    """a Text field, rows as get(): t and the texts, None where the path isn't there"""
+    path_s, capacity = self._rows(path, rows_per_event)
+    times = np.empty(capacity, np.uint64)
+    present = np.empty(capacity, np.uint8)
+    offsets = np.empty(capacity + 1, np.uintp)
+    text = ct.create_string_buffer(len(self.raw))  # every text is inside the log, so they fit
+    used = ct.c_size_t()
+    err = native.rlog_text(self.raw, len(self.raw), event.encode(), path_s.encode(), field.encode(), capacity,
+                           times.ctypes.data, present.ctypes.data, offsets.ctypes.data, text, len(self.raw),
+                           ct.byref(used))
+    if err:
+      raise ValueError(err.decode())
+    n = used.value
+    raw = text.raw
+    texts = [raw[offsets[i]:offsets[i + 1]].decode() if present[i] else None for i in range(n)]
+    return times[:n] / 1e9, texts
 
   def can(self, event="can") -> "Frames":
     """every frame of can or sendcan"""
