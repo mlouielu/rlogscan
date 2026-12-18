@@ -4,8 +4,8 @@ Fast, scriptable reading of openpilot rlogs at scale: CAN decoded through the ca
 by name, over your own routes and [commaCarSegments](https://huggingface.co/datasets/commaai/commaCarSegments).
 
 Status: routes, with CAN decoded through each segment's DBCs (chosen from the log, or overridden) and any openpilot
-event, as tables with where / runs; underneath, the reader (Cap'n Proto C++ with cereal's schema compiled in) and
-the decoder. commaCarSegments queries (many segments, checks) come next.
+event, as tables with where / runs; a platform's commaCarSegments mapped in parallel and checked message by message;
+underneath, the reader (Cap'n Proto C++ with cereal's schema compiled in) and the decoder. The CLI comes next.
 
 ## Setup
 
@@ -43,6 +43,21 @@ runs = tab.where("STOPPING == 1").runs()                # segment, src, start, e
 tab.meta["dbc"]                                         # the DBCs used: name, file, sha256, why
 ```
 
+A platform's commaCarSegments, downloaded once into a directory you name (`root=` or `RLOGSCAN_CCS`):
+
+```python
+from rlogscan.carsegments import CarSegments
+
+cx5 = CarSegments("MAZDA_CX5_2022", n=200, seed=0)       # all of them without n; several platforms as a list
+cx5.download()                                          # {segment: error}; present files are skipped
+results, errors = cx5.map(lambda seg: len(seg.frames.t))  # any fn(Segment), 8 threads
+chk = cx5.check("CRZ_INFO", src=0)                      # all 3093 CX-5 segments in about 15 s
+print(chk.markdown())                                   # frames, checksum/counter rates, per-signal ranges, values
+```
+
+A read-only local copy of the dataset works through a writable root whose `segments` links to it (the index,
+`database.json`, is written to the root): `mkdir root && ln -s /copy/segments root/segments`.
+
 Underneath, one log at a time:
 
 ```python
@@ -70,7 +85,7 @@ Which DBCs decode which bus, from the log's carParams as the car's port reads th
 ```python
 from rlogscan.dbcs import select
 
-sel = select(log)                                       # MAZDA_CX5_2022: {0: [mazda_2017, mazda_radar], 2: [mazda_2017]}
+sel = select(log)                                       # a CX-5: {0: [mazda_2017, mazda_radar], 2: [mazda_2017]}
 sel = select(log, dbc={"pt": "findings.dbc"})           # one role replaced, the others still from carParams
 sel = select(log, dbc={0: ["mazda_2017"]})              # by bus, carParams not needed
 sel.for_src(128)                                        # an echo of a sent frame: bus 0's DBCs
