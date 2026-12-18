@@ -3,8 +3,8 @@
 Fast, scriptable reading of openpilot rlogs at scale: CAN decoded through the car's DBCs, and any openpilot message
 by name, over your own routes and [commaCarSegments](https://huggingface.co/datasets/commaai/commaCarSegments).
 
-Status: the reader (Cap'n Proto C++ with cereal's schema compiled in), its Python wrapper, and CAN decoding through
-a DBC. DBC selection from the log, routes and commaCarSegments queries come next.
+Status: the reader (Cap'n Proto C++ with cereal's schema compiled in), its Python wrapper, CAN decoding through a
+DBC, and each bus's DBCs chosen from the log. Routes and commaCarSegments queries come next.
 
 ## Setup
 
@@ -49,7 +49,19 @@ cols = decode(log.can(), dbc, "ENGINE_DATA", src=0)
 cols["t"], cols["SPEED"], cols["checksum_ok"]           # also counter_ok when the message has a counter
 ```
 
-Decoding imports the checkout's opendbc, which imports pycapnp: this repo's venv has it (>= 2.3).
+Which DBCs decode which bus, from the log's carParams as the car's port reads them, or overridden:
+
+```python
+from rlogscan.dbcs import select
+
+sel = select(log)                                       # MAZDA_CX5_2022: {0: [mazda_2017, mazda_radar], 2: [mazda_2017]}
+sel = select(log, dbc={"pt": "findings.dbc"})           # one role replaced, the others still from carParams
+sel = select(log, dbc={0: ["mazda_2017"]})              # by bus, carParams not needed
+sel.for_src(128)                                        # an echo of a sent frame: bus 0's DBCs
+sel.buses[0][0].sha256, sel.buses[0][0].why             # where each DBC came from
+```
+
+Decoding and selection import the checkout's opendbc, which imports pycapnp: this repo's venv has it (>= 2.3).
 
 ## Tests
 
