@@ -50,14 +50,14 @@ def test_dump(route_dir):
   assert {r["checksum_ok"] for r in out} == {"1"}
 
 
-def test_dump_where_and_signals(route_dir, tmp_path):
+def test_dump_where_and_fields(route_dir, tmp_path):
   out_file = tmp_path / "out.csv"
   run("dump", route_dir, "--msg", "STEER_TORQUE_SENSOR", "--src", 0, "--where", "STEER_TORQUE_DRIVER > 100",
-      "--signal", "STEER_TORQUE_DRIVER", "--out", out_file)
+      "--field", "STEER_TORQUE_DRIVER", "--out", out_file)
   out = list(csv.DictReader(out_file.open()))
   assert out and list(out[0]) == ["segment", "t", "src", "STEER_TORQUE_DRIVER"]
   assert all(float(r["STEER_TORQUE_DRIVER"]) > 100 for r in out)
-  run("dump", route_dir, "--msg", "STEER_TORQUE_SENSOR", "--signal", "NOPE", code=2)
+  run("dump", route_dir, "--msg", "STEER_TORQUE_SENSOR", "--field", "NOPE", code=2)
 
 
 def test_dump_event(route_dir):
@@ -106,6 +106,17 @@ def test_errors(route_dir):
   assert "name the two DBCs" in run("compare", mazda, "--msg", "0x361", "--dbc", "mazda_2017", code=2).output
   result = run("check", mazda, "--msg", "0x361", code=1)
   assert "0x361 is defined differently" in result.stderr and "no segment could be checked: 1 failed" in result.stderr
+
+
+@pytest.mark.parametrize("args, error", [
+  (["dump", "--msg", "X", "--path", "*"], "--path is for --event"),
+  (["runs", "--msg", "X", "--field", "Y", "--where", "t > 0"], "--field picks the columns dump writes"),
+  (["dump", "--event", "carState", "--field", "vEgo", "--src", "0"], "are for --msg, not --event"),
+  (["dump", "--event", "carState", "--field", "vEgo", "--dbc", "mazda_2017"], "are for --msg, not --event"),
+])
+def test_options_that_do_not_apply_fail(route_dir, args, error):
+  """never silently ignored: --field with --msg once printed every signal"""
+  assert error in run(args[0], route_dir, *args[1:], code=2).output
 
 
 def test_warnings_are_one_line(tmp_path):
