@@ -32,7 +32,7 @@ checkout's, and `rlogscan info` exits 1.
 
 ```sh
 R=logs/00000001--abcdef0123              # a route: <dir>/<route>, a CCS route directory, or one rlog
-rlogscan dump  $R --msg CRZ_INFO --src 0 --where "STOPPING == 1" --signal ACCEL_CMD --out stops.csv
+rlogscan dump  $R --msg CRZ_INFO --src 0 --where "STOPPING == 1" --field ACCEL_CMD --out stops.csv
 rlogscan dump  $R --event carState --field vEgo --field aEgo
 rlogscan runs  $R --msg CRZ_INFO --src 0 --where "STOPPING == 1"      # each stop: segment, start in it, duration
 rlogscan check $R --msg CRZ_INFO --src 0                               # Markdown: rates, ranges, values

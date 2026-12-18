@@ -1,7 +1,7 @@
 """rlogscan command line.
 
   rlogscan info                                   the openpilot checkout, and whether the reader's build matches it
-  rlogscan dump    TARGET --msg CRZ_INFO [--src 0] [--where "STOPPING == 1"] [--signal ACCEL_CMD ...]
+  rlogscan dump    TARGET --msg CRZ_INFO [--src 0] [--where "STOPPING == 1"] [--field ACCEL_CMD ...]
   rlogscan dump    TARGET --event carState --field vEgo --field aEgo
   rlogscan runs    TARGET --msg CRZ_INFO --where "STOPPING == 1"
   rlogscan check   TARGET --msg CRZ_INFO [--src 0]
@@ -185,16 +185,23 @@ def _one_pick(picks) -> str | None:
   return picks[0] if picks else None
 
 
-def _query(msg, event, fields, path, src, pick):
-  """the per-route query: a message, or an event's fields"""
+def _query(msg, event, fields, path, src, pick, picks_columns: bool):
+  """the per-route query, a message or an event's fields, and the columns --field picks of a message's (when the
+  command picks columns). An option that doesn't apply to the query is an error, never silently ignored"""
   if (msg is None) == (event is None):
     raise click.UsageError("give --msg or --event")
   if event is not None:
     if not fields:
       raise click.UsageError("--event needs --field")
-    return lambda r: r.event(event, list(fields), parse_path(path))
+    if src is not None or pick is not None:
+      raise click.UsageError("--src and a --dbc name are for --msg, not --event")
+    return (lambda r: r.event(event, list(fields), parse_path(path))), None
+  if path:
+    raise click.UsageError("--path is for --event, not --msg")
+  if fields and not picks_columns:
+    raise click.UsageError("--field picks the columns dump writes; runs writes the stretches themselves")
   message = parse_message(msg)
-  return lambda r: r.msg(message, src, pick)
+  return (lambda r: r.msg(message, src, pick)), (list(fields) or None)
 
 
 @contextlib.contextmanager
@@ -218,16 +225,16 @@ def _own(tab) -> list[str]:
 @target_options
 @click.option("--msg", help="a CAN message, by name or address")
 @click.option("--event", help="an openpilot event, e.g. carState")
-@click.option("--field", "fields", multiple=True, help="an event's field (repeatable): name, name[i] or name[len]")
+@click.option("--field", "fields", multiple=True,
+              help="repeatable: with --msg, only these signals; with --event, its fields (name, name[i], name[len])")
 @click.option("--path", help="for --event: '*' for every element of a list event, or steps a/b[1]")
 @click.option("--where", help='keep the rows where this holds, e.g. "(SPEED > 5) & (ACC_ACTIVE == 0)"')
-@click.option("--signal", "signals", multiple=True, help="only these columns (repeatable)")
 @click.option("--out", type=click.Path(dir_okay=False), help="the CSV file, else stdout")
 @friendly
-def dump(target, root, n, seed, segments, src, dbc_specs, msg, event, fields, path, where, signals, out):
+def dump(target, root, n, seed, segments, src, dbc_specs, msg, event, fields, path, where, out):
   """the rows of a message or an event, as CSV"""
   overrides, picks = parse_dbc(dbc_specs)
-  query = _query(msg, event, fields, path, src, _one_pick(picks))
+  query, signals = _query(msg, event, fields, path, src, _one_pick(picks), picks_columns=True)
   tabs = tables(open_target(target, root, n, seed, segments, overrides), query)
   if where:
     tabs = [tab.where(where) for tab in tabs]
@@ -235,8 +242,8 @@ def dump(target, root, n, seed, segments, src, dbc_specs, msg, event, fields, pa
   if signals:
     unknown = [s for s in signals if s not in tabs[0]]
     if unknown:
-      raise click.BadParameter(f"no column {unknown}; there are {tabs[0].names}", param_hint="--signal")
-    columns = ["t", *(["src"] if "src" in tabs[0] else []), *signals]
+      raise click.BadParameter(f"no signal {unknown}; there are {_own(tabs[0])}", param_hint="--field")
+    columns = ["t", "src", *signals]
   with _output(out) as f:
     write_csv(tabs, f, columns)
 
@@ -245,7 +252,7 @@ def dump(target, root, n, seed, segments, src, dbc_specs, msg, event, fields, pa
 @target_options
 @click.option("--msg", help="a CAN message, by name or address")
 @click.option("--event", help="an openpilot event, e.g. carState")
-@click.option("--field", "fields", multiple=True, help="an event's field (repeatable)")
+@click.option("--field", "fields", multiple=True, help="with --event, its fields (repeatable)")
 @click.option("--path", help="for --event: '*' or steps a/b[1]")
 @click.option("--where", required=True, help='the condition, e.g. "STOPPING == 1"')
 @click.option("--out", type=click.Path(dir_okay=False), help="the CSV file, else stdout")
@@ -253,7 +260,7 @@ def dump(target, root, n, seed, segments, src, dbc_specs, msg, event, fields, pa
 def runs(target, root, n, seed, segments, src, dbc_specs, msg, event, fields, path, where, out):
   """the stretches of consecutive rows where a condition holds, as CSV"""
   overrides, picks = parse_dbc(dbc_specs)
-  query = _query(msg, event, fields, path, src, _one_pick(picks))
+  query, _ = _query(msg, event, fields, path, src, _one_pick(picks), picks_columns=False)
   tabs = [tab.where(where).runs() for tab in tables(open_target(target, root, n, seed, segments, overrides), query)]
   with _output(out) as f:
     write_csv(tabs, f)
