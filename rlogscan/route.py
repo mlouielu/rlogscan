@@ -47,7 +47,8 @@ def find_segments(where) -> list[Path]:
     return [p]
   if p.is_dir() and (numbered := [d for d in p.iterdir() if d.name.isdigit() and (d / "rlog.zst").is_file()]):
     return [d / "rlog.zst" for d in sorted(numbered, key=lambda d: int(d.name))]
-  dirs = [d for d in p.parent.glob(f"{p.name}--*") if d.name.rsplit("--", 1)[1].isdigit() and (d / "rlog.zst").is_file()]
+  dirs = [d for d in p.parent.glob(f"{p.name}--*")
+          if d.name.rsplit("--", 1)[1].isdigit() and (d / "rlog.zst").is_file()]
   if dirs:
     return [d / "rlog.zst" for d in sorted(dirs, key=lambda d: int(d.name.rsplit("--", 1)[1]))]
   raise FileNotFoundError(f"no segments for {where}: neither <route>--<n>/rlog.zst nor <route>/<n>/rlog.zst")
