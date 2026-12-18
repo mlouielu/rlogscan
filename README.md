@@ -3,8 +3,9 @@
 Fast, scriptable reading of openpilot rlogs at scale: CAN decoded through the car's DBCs, and any openpilot message
 by name, over your own routes and [commaCarSegments](https://huggingface.co/datasets/commaai/commaCarSegments).
 
-Status: the reader (Cap'n Proto C++ with cereal's schema compiled in), its Python wrapper, CAN decoding through a
-DBC, and each bus's DBCs chosen from the log. Routes and commaCarSegments queries come next.
+Status: routes, with CAN decoded through each segment's DBCs (chosen from the log, or overridden) and any openpilot
+event, as tables with where / runs; underneath, the reader (Cap'n Proto C++ with cereal's schema compiled in) and
+the decoder. commaCarSegments queries (many segments, checks) come next.
 
 ## Setup
 
@@ -28,6 +29,21 @@ Rebuild after cereal changes: the reader warns on import when the cereal it was 
 checkout's, and `rlogscan info` exits 1.
 
 ## Use
+
+A route, its segments in the device layout (`<route>--<n>/rlog.zst`) or the CCS one (`<route>/<n>/rlog.zst`):
+
+```python
+from rlogscan.route import Route
+
+r = Route("logs/00000001--abcdef0123")   # or Route([rlog, ...]), Route(..., dbc={"pt": "x.dbc"})
+tab = r.msg("CRZ_INFO", src=0)                          # t, segment, src, a column per signal, checksum/counter_ok
+r.msg(0x361, dbc="mazda_radar")                         # by address; dbc= picks when two DBCs define it differently
+r.event("carState", ["vEgo", "aEgo"])
+runs = tab.where("STOPPING == 1").runs()                # segment, src, start, end, duration, rows, start_in_segment
+tab.meta["dbc"]                                         # the DBCs used: name, file, sha256, why
+```
+
+Underneath, one log at a time:
 
 ```python
 from rlogscan.reader import Log, ALL
