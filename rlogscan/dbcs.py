@@ -38,6 +38,7 @@ class Selection:
   fingerprint: str | None = None  # carFingerprint as logged
   platform: str | None = None     # the platform it migrates to
   flags: int | None = None        # the CarParams flags the port was asked with
+  car_params_from: str | None = None  # the segment whose carParams were used, when not the log's own
   opendbc_commit: str | None = field(default_factory=lambda: env.git_commit(env.opendbc_root()))
 
   def for_src(self, src: int) -> list[Source]:
@@ -88,7 +89,18 @@ def _names(v) -> list[str]:
   return [str(v)] if isinstance(v, (str, Path)) else [str(x) for x in v]
 
 
-def select(log: Log, dbc: dict | None = None) -> Selection:
+def car_params(log: Log) -> tuple[str, int, bool] | None:
+  """what selection reads of the log's (last) carParams: carFingerprint, flags, openpilotLongitudinalControl"""
+  _, fingerprints = log.text("carParams", "carFingerprint")
+  if not fingerprints:
+    return None
+  _, cp = log.get("carParams", ["flags", "openpilotLongitudinalControl"])
+  return fingerprints[-1], int(cp[-1, 0]), bool(cp[-1, 1])
+
+
+def select(log: Log, dbc: dict | None = None, fallback=None) -> Selection:
+  """fallback() gives (car_params, the segment they are from) for a log without carParams, as a route's segments
+  lend each other theirs: a drive's last, short segment may end before its first carParams"""
   if isinstance(dbc, (str, Path)):
     raise TypeError(f"dbc={dbc!r} names no role or bus: use {{'pt': {str(dbc)!r}}} or {{0: {str(dbc)!r}}}")
   dbc = dict(dbc or {})
@@ -97,15 +109,16 @@ def select(log: Log, dbc: dict | None = None) -> Selection:
   if not all(isinstance(k, str) for k in dbc):
     raise TypeError(f"dbc keys are all roles (str) or all buses (int), not both: {list(dbc)}")
 
-  _, fingerprints = log.text("carParams", "carFingerprint")
-  if not fingerprints:
-    raise ValueError("no carParams in the log: pass dbc= by bus, e.g. {0: ['mazda_2017']}")
-  fingerprint = fingerprints[-1]
+  car, car_from = car_params(log), None
+  if car is None and fallback is not None and (lent := fallback()) is not None:
+    car, car_from = lent
+  if car is None:
+    raise ValueError("no carParams in the log: override the DBCs by bus (--dbc 0=mazda_2017, or dbc={0: [...]})")
+  fingerprint, log_flags, openpilot_longitudinal = car
   env.use_openpilot()
   from opendbc.car.fingerprints import MIGRATION
   platform = MIGRATION.get(fingerprint, fingerprint)
-  _, cp = log.get("carParams", ["flags", "openpilotLongitudinalControl"])
-  parsers, flags = port_buses(platform, int(cp[-1, 0]), bool(cp[-1, 1]))
+  parsers, flags = port_buses(platform, log_flags, openpilot_longitudinal)
   unknown = set(dbc) - {role for role, _, _ in parsers}
   if unknown:
     raise ValueError(f"no role {sorted(unknown)} for {platform}: its roles are {sorted({r for r, _, _ in parsers})}")
@@ -115,6 +128,6 @@ def select(log: Log, dbc: dict | None = None) -> Selection:
     if role in dbc:
       new = [source(n, f"override {role}") for n in _names(dbc[role])]
     else:
-      new = [source(name, f"carParams {platform} {role}")]
+      new = [source(name, f"carParams {platform} {role}" + (f" (of {car_from})" if car_from else ""))]
     buses.setdefault(bus, []).extend(s for s in new if s not in buses[bus])
-  return Selection(dict(sorted(buses.items())), fingerprint, platform, flags)
+  return Selection(dict(sorted(buses.items())), fingerprint, platform, flags, car_params_from=car_from)

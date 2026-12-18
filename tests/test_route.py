@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 
 from rlogscan import ccs, env
+from rlogscan.dbcs import car_params
 from rlogscan.decode import decode, load_dbc
 from rlogscan.reader import ALL, Log
 from rlogscan.route import Route
@@ -121,6 +122,45 @@ def test_a_dbc_edited_after_selection_is_decoded_and_recorded_as_edited(route, t
   after = r.msg("STEER_TORQUE_SENSOR", src=0)
   np.testing.assert_array_equal(after["STEER_TORQUE_DRIVER"], 2 * before["STEER_TORQUE_DRIVER"])
   assert after.meta["dbc"][0]["sha256"] != before.meta["dbc"][0]["sha256"]
+
+
+@pytest.fixture(scope="module")
+def without_carparams(route, tmp_path_factory):
+  """a device-layout route of two CCS segments, the second with its carParams taken out: as a drive's last, short
+  segment that ends before its first carParams"""
+  import zstandard
+  env.use_openpilot()
+  from openpilot.tools.lib.logreader import LogReader
+  base = tmp_path_factory.mktemp("route") / "00000001--abcdef0123"
+  for n, seg in enumerate(route.segments[:2]):
+    d = base.parent / f"{base.name}--{n}"
+    d.mkdir()
+    if n == 0:
+      (d / "rlog.zst").symlink_to(seg.path)
+      continue
+    raw = b"".join(m.as_builder().to_bytes() for m in LogReader(str(seg.path)) if m.which() != "carParams")
+    (d / "rlog.zst").write_bytes(zstandard.ZstdCompressor().compress(raw))
+  return base
+
+
+def test_a_segment_without_carparams_borrows_its_neighbours(route, without_carparams):
+  r = Route(without_carparams)
+  assert car_params(Log(r.segments[1].path)) is None
+  sel = r.segments[1].selection
+  assert (sel.platform, sel.car_params_from) == ("TOYOTA_RAV4_TSS2", "00000001--abcdef0123--0")
+  assert sel.buses[0][0].why == f"carParams TOYOTA_RAV4_TSS2 pt (of {sel.car_params_from})"
+  assert r.segments[0].selection.car_params_from is None
+  tab = r.msg("STEER_TORQUE_SENSOR", src=0)
+  own = route.msg("STEER_TORQUE_SENSOR", src=0)
+  for k in ("t", "STEER_TORQUE_DRIVER", "segment"):
+    np.testing.assert_array_equal(tab[k], own[k][own["segment"] < 2], err_msg=k)
+
+
+def test_a_lone_segment_without_carparams_needs_dbc(without_carparams):
+  path = without_carparams.parent / f"{without_carparams.name}--1" / "rlog.zst"
+  with pytest.raises(ValueError, match="no carParams in the log: override the DBCs by bus \\(--dbc 0=mazda_2017"):
+    Route([path]).msg("STEER_TORQUE_SENSOR", src=0)
+  assert len(Route([path], dbc={0: [PT]}).msg("STEER_TORQUE_SENSOR", src=0)) > 0
 
 
 def test_unknown_message_fails(route):
