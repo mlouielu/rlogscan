@@ -2,6 +2,7 @@
 // itself and every field is found by name in cereal's compiled-in schema, so no hand-kept offsets and no schema file
 // read at runtime.
 //
+//   rlog_span     the first and last event time, and the number of events, initData left out
 //   rlog_can      every frame of Event.can (or sendcan): time, address, src, first 8 data bytes, data length
 //   rlog_picked   only the (src, address) pairs asked for, 8-byte frames
 //   rlog_fields   any Event member's fields by name, down a path of struct / list fields (the dynamic API)
@@ -203,7 +204,29 @@ extern "C" {
 const char *rlog_cereal_hash() { return RLOGSCAN_CEREAL_HASH; }
 
 // bumped on every change of these functions' signatures, so reader.py refuses a stale build instead of crashing
-int rlog_abi() { return 3; }
+int rlog_abi() { return 4; }
+
+// The first and last logMonoTime of the rlog's events, and how many there are (0 and both times 0 for none).
+// initData is left out: every segment of a device's route repeats it at its top, stamped when logging began
+const char *rlog_span(const unsigned char *buf, size_t bytes, uint64_t *first, uint64_t *last, size_t *count) {
+  size_t n = 0;
+  uint64_t lo = UINT64_MAX, hi = 0;
+  try {
+    each_event(buf, bytes, [&](cereal::Event::Reader ev) {
+      if (ev.which() == cereal::Event::INIT_DATA) return;
+      uint64_t t = ev.getLogMonoTime();
+      if (t < lo) lo = t;
+      if (t > hi) hi = t;
+      ++n;
+    });
+  } catch (const kj::Exception &e) {
+    return fail(e.getDescription().cStr());
+  }
+  *first = n ? lo : 0;
+  *last = hi;
+  *count = n;
+  return nullptr;
+}
 
 const char *rlog_can(const unsigned char *buf, size_t bytes, int sendcan, size_t capacity, uint64_t *times,
                      uint32_t *address, uint8_t *src, uint64_t *dat, uint8_t *len, size_t *used) {

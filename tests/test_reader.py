@@ -119,6 +119,26 @@ def test_all_on_can_matches_frames(log):
   np.testing.assert_array_equal(a, np.stack([addr, src], axis=1))
 
 
+def test_span(segment, log):
+  times = [m.logMonoTime for m in segment.msgs]
+  assert log.span() == (min(times) / 1e9, max(times) / 1e9, len(times))
+  assert Log(raw=b"").span() == (0.0, 0.0, 0)
+
+
+def test_span_leaves_out_init_data():
+  """a device segment repeats initData at its top, stamped when the route's logging began (CCS segments have none,
+  so the log is made here)"""
+  env.use_openpilot()
+  from openpilot.cereal import log as capnp_log
+  events = [capnp_log.Event.new_message(logMonoTime=1_000_000_000)]
+  events[0].init("initData")
+  for t in (400, 401):
+    e = capnp_log.Event.new_message(logMonoTime=t * 1_000_000_000)
+    e.init("can", 1)[0].address = 0x100
+    events.append(e)
+  assert Log(raw=b"".join(e.to_bytes() for e in events)).span() == (400.0, 401.0, 2)
+
+
 def test_text(segment, log):
   cps = [m for m in segment.msgs if m.which() == "carParams"]
   for field in ("carFingerprint", "brand", "carVin"):
