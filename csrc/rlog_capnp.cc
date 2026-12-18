@@ -5,6 +5,7 @@
 //   rlog_can      every frame of Event.can (or sendcan): time, address, src, first 8 data bytes
 //   rlog_picked   only the (src, address) pairs asked for, 8-byte frames
 //   rlog_fields   any Event member's fields by name, down a path of struct / list fields (the dynamic API)
+//   rlog_cereal_hash  the hash of the cereal C++ this was built from (RLOGSCAN_CEREAL_HASH, set by build.py)
 //
 // Build: see build.py
 #include <cmath>
@@ -19,6 +20,10 @@
 #include <kj/exception.h>
 
 #include "log.capnp.h"
+
+#ifndef RLOGSCAN_CEREAL_HASH
+#define RLOGSCAN_CEREAL_HASH "unknown"
+#endif
 
 namespace {
 
@@ -115,6 +120,8 @@ struct Spec {
 }  // namespace
 
 extern "C" {
+
+const char *rlog_cereal_hash() { return RLOGSCAN_CEREAL_HASH; }
 
 const char *rlog_can(const unsigned char *buf, size_t bytes, int sendcan, size_t capacity, uint64_t *times,
                      uint32_t *address, uint8_t *src, uint64_t *dat, size_t *used) {
