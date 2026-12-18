@@ -1,11 +1,12 @@
 """The numpy decoder against opendbc: Signal.get_raw_value on random frames, and CANParser on CCS segments."""
 import math
+import warnings
 
 import numpy as np
 import pytest
 
 from rlogscan import env
-from rlogscan.decode import decode, load_dbc, raw_values
+from rlogscan.decode import DBCLayoutWarning, decode, layout_problems, load_dbc, raw_values
 from rlogscan.reader import Frames, Log
 
 DBCS = ["mazda_2017", "mazda_radar", "toyota_nodsu_pt_generated", "toyota_tss2_adas"]
@@ -124,6 +125,23 @@ def test_counter_ok():
   cols = decode(f, dbc, msg.name, src=0)
   np.testing.assert_array_equal(cols["COUNTER"], counters)
   np.testing.assert_array_equal(cols["counter_ok"], [True, True, True, True, False, True, False, True])
+
+
+def test_signal_past_its_message_warns_once(tmp_path):
+  path = tmp_path / "layout_test.dbc"
+  path.write_text('BO_ 100 SHORT: 2 XXX\n SG_ FITS : 7|8@0+ (1,0) [0|255] "" XXX\n'
+                  ' SG_ OVER : 15|16@0+ (1,0) [0|65535] "" XXX\n')
+  with pytest.warns(DBCLayoutWarning, match=r"SHORT\.OVER reaches byte 2 of the 2-byte message"):
+    dbc = load_dbc(path)
+  with warnings.catch_warnings():
+    warnings.simplefilter("error")
+    load_dbc(path)
+  assert layout_problems(dbc) == ["SHORT.OVER reaches byte 2 of the 2-byte message"]
+
+
+def test_layout_problems_in_opendbc():
+  assert layout_problems(load_dbc("mazda_2017")) == ["HVAC.NEW_SIGNAL_4 reaches byte 8 of the 8-byte message"]
+  assert layout_problems(load_dbc("toyota_nodsu_pt_generated")) == []
 
 
 def test_unknown_message_fails():
