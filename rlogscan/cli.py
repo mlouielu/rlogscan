@@ -8,7 +8,7 @@
   rlogscan check   TARGET --msg CRZ_CTRL --src 0 --with CAM_LANEINFO@2:LAS_FAULT --max-age 0.6 --where "LAS_FAULT == 1"
   rlogscan compare TARGET --msg 0x361 --dbc mazda_2017 --dbc mazda_radar
   rlogscan plot    TARGET --msg CRZ_CTRL@0:CRZ_ACTIVE --msg ENGINE_DATA:SPEED --event carState:vEgo --out t.html
-  rlogscan stopgo  ROUTE --out stops.html        every stop, what ended it, and the plan, command and car on one axis
+  rlogscan stopgo  ROUTE --out stops.html        a card per stop: who held, who asked to go, each link timed
 
 TARGET is a route (<dir>/<route> for <route>--<n>/rlog.zst, a CCS route directory, or one rlog) or
 ccs:PLATFORM[,PLATFORM], downloaded into --root (or RLOGSCAN_CCS), all of it, --n of it (--seed to sample), or the
@@ -435,8 +435,8 @@ def plot(target, root, n, seed, segments, download, src, dbc_specs, msgs, events
 @click.option("--out", required=True, type=click.Path(dir_okay=False), help="the HTML file to write")
 @friendly
 def stopgo(target, root, n, seed, segments, download, src, dbc_specs, title, out):
-  """a route's stops and resumes: each stop listed with what ended it and what went wrong around it, and
-  openpilot's plan, command and state against the car's own on one time axis (HTML)"""
+  """a card per stop (HTML): who held the car and from when, who asked to go and whether it wavered, each link
+  from the go to moving timed, late or missing ones in red; a summary table compares the stops"""
   from rlogscan.stopgo import view
   if src is not None or dbc_specs and parse_dbc(dbc_specs)[1]:
     raise click.UsageError("--src and a --dbc name are for queries of one message, not stopgo")
