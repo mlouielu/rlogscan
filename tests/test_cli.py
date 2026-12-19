@@ -1,6 +1,7 @@
 """The CLI on CCS segments: each command's output against the Python API's, and its errors."""
 import csv
 import io
+import json
 
 import click
 import numpy as np
@@ -116,6 +117,36 @@ def test_with_joins_another_messages_latest_values():
   assert "--max-age is for --with" in run("dump", mazda, "--msg", "CRZ_CTRL", "--max-age", 1, code=2).output
   assert "give a prefix" in run("dump", mazda, *args, "--with", "CAM_LANEINFO@2:LAS_FAULT", code=1).output
   assert "cam_LAS_FAULT" in run("dump", mazda, *args, "--with", "cam=CAM_LANEINFO@2:LAS_FAULT").stdout.split("\n")[0]
+
+
+def plotted(path) -> dict:
+  page = path.read_text()
+  return json.loads(page[page.index("const DATA = ") + 13:page.index(";\nconst tracks")])
+
+
+def test_plot_writes_each_signals_frames(route_dir, tmp_path):
+  out = tmp_path / "timeline.html"
+  result = run("plot", route_dir, "--msg", "STEER_TORQUE_SENSOR@0:STEER_TORQUE_DRIVER",
+               "--msg", "STEERING_LKA:STEER_REQUEST", "--out", out)
+  data = plotted(out)
+  r = Route(route_dir)
+  tab, lka = r.msg("STEER_TORQUE_SENSOR", src=0), r.msg("STEERING_LKA")
+  start = tab.meta["segment_starts"][0]
+  assert [(tr["name"], tr["where"]) for tr in data["tracks"]] == [
+    ("STEER_TORQUE_SENSOR.STEER_TORQUE_DRIVER", "src 0"), ("STEERING_LKA.STEER_REQUEST", "src 2"),
+    ("STEERING_LKA.STEER_REQUEST", "src 128")]  # a track per src
+  np.testing.assert_allclose(data["tracks"][0]["t"], tab["t"] - start, atol=1e-4)
+  np.testing.assert_array_equal(data["tracks"][0]["v"], tab["STEER_TORQUE_DRIVER"])
+  assert len(data["tracks"][2]["t"]) == (lka["src"] == 128).sum()
+  assert [s["name"] for s in data["segments"]] == SEGMENTS and data["segments"][0]["t"] == 0
+  assert "3 tracks" in result.stderr and "<script src" not in out.read_text()  # nothing loaded from outside
+  run("plot", route_dir, "--event", "carState:vEgo", "--out", out)
+  assert plotted(out)["tracks"][0]["name"] == "carState.vEgo"
+  two_routes = ["--segment", SEGMENTS[0], "--segment", MAZDA]
+  assert "plot one route" in run("plot", "ccs:TOYOTA_RAV4_TSS2,MAZDA_CX5_2022", *two_routes, "--msg", "X", "--out", out,
+                                 code=2).output
+  assert "no signal ['NOPE']" in run("plot", route_dir, "--msg", "STEERING_LKA:NOPE", "--out", out, code=2).output
+  assert "give --msg or --event" in run("plot", route_dir, "--out", out, code=2).output
 
 
 def test_compare(route_dir):

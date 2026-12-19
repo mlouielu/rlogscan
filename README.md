@@ -45,6 +45,7 @@ rlogscan compare ccs:MAZDA_CX5_2022 --msg 0x361 --src 0 --dbc mazda_2017 --dbc m
 rlogscan compare $R --msg 0x361 --src 0 --dbc mazda_2017 --dbc mazda_radar   # the frames side by side, CSV
 rlogscan dump    $R --msg CRZ_INFO --dbc pt=findings.dbc                     # overrides: role=path or bus=name
 rlogscan dump    $R --msg CRZ_CTRL --src 0 --with CAM_LANEINFO@2:LAS_FAULT --max-age 0.6 --where "LAS_FAULT == 1"
+rlogscan plot    $R --msg CRZ_CTRL@0:CRZ_ACTIVE --msg ENGINE_DATA@0:SPEED,PEDAL_GAS --out t.html  # a browser timeline
 ```
 
 `dump`, `runs` and a route's `compare` write CSV, `check` and a CCS `compare` Markdown; `rlogscan <command> --help`

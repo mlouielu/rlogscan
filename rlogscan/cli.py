@@ -7,6 +7,7 @@
   rlogscan check   TARGET --msg CRZ_INFO [--src 0]
   rlogscan check   TARGET --msg CRZ_CTRL --src 0 --with CAM_LANEINFO@2:LAS_FAULT --max-age 0.6 --where "LAS_FAULT == 1"
   rlogscan compare TARGET --msg 0x361 --dbc mazda_2017 --dbc mazda_radar
+  rlogscan plot    TARGET --msg CRZ_CTRL@0:CRZ_ACTIVE --msg ENGINE_DATA:SPEED --event carState:vEgo --out t.html
 
 TARGET is a route (<dir>/<route> for <route>--<n>/rlog.zst, a CCS route directory, or one rlog) or
 ccs:PLATFORM[,PLATFORM], downloaded into --root (or RLOGSCAN_CCS), all of it, --n of it (--seed to sample), or the
@@ -15,7 +16,8 @@ ccs:PLATFORM[,PLATFORM], downloaded into --root (or RLOGSCAN_CCS), all of it, --
 (repeatable; a bus's names in order); a bare --dbc name picks one of the selected DBCs, as compare's two do.
 
 dump, runs and a route's compare write CSV (--out, else stdout), segments by name, a CCS target's segment by
-segment; check and a CCS compare write Markdown. A segment that fails is reported on stderr, the others go on.
+segment; check and a CCS compare write Markdown; plot writes an HTML timeline of one route. A segment that fails is
+reported on stderr, the others go on.
 """
 import contextlib
 import csv
@@ -216,14 +218,14 @@ def _query(msg, event, fields, path, src, pick, picks_columns: bool):
   return (lambda r: r.msg(message, src, pick)), (list(fields) or None)
 
 
-def parse_with(spec: str) -> tuple[str, str | int, int | None, list[str]]:
+def parse_with(spec: str, option="--with", signals_needed=True) -> tuple[str, str | int, int | None, list[str]]:
   """--with [PREFIX=]MSG[@SRC]:SIG[,SIG...]: the prefix of the columns it adds, the message, its src and signals"""
   prefix, _, rest = spec.rpartition("=")
   head, _, sigs = rest.partition(":")
   message, _, src = head.partition("@")
   signals = [s for s in sigs.split(",") if s]
-  if not message or not signals or (src and not src.isdigit()):
-    raise click.BadParameter(f"{spec!r}: use MSG[@SRC]:SIG[,SIG], e.g. CAM_LANEINFO@2:LAS_FAULT", param_hint="--with")
+  if not message or (signals_needed and not signals) or (src and not src.isdigit()):
+    raise click.BadParameter(f"{spec!r}: use MSG[@SRC]:SIG[,SIG], e.g. CAM_LANEINFO@2:LAS_FAULT", param_hint=option)
   return (f"{prefix}_" if prefix else ""), parse_message(message), (int(src) if src else None), signals
 
 
@@ -379,6 +381,57 @@ def compare(target, root, n, seed, segments, download, src, dbc_specs, msg, out)
   a, b = (t.msg(message, src, pick) for pick in picks)
   with _output(out) as f:
     write_csv([side_by_side(a, b, *picks)], f)
+
+
+@main.command()
+@target_options
+@click.option("--msg", "msgs", multiple=True,
+              help="repeatable: MSG[@SRC][:SIG,SIG], a track per signal (all of them without :SIG), per src")
+@click.option("--event", "events", multiple=True, help="repeatable: EVENT:FIELD[,FIELD], e.g. carState:vEgo,aEgo")
+@click.option("--title", help="the page's title, else the target")
+@click.option("--out", required=True, type=click.Path(dir_okay=False), help="the HTML file to write")
+@friendly
+def plot(target, root, n, seed, segments, download, src, dbc_specs, msgs, events, title, out):
+  """a timeline of signals, a track each on one time axis: a self-contained HTML page to open in a browser"""
+  from rlogscan.carsegments import CarSegments
+  from rlogscan.plot import Track, timeline
+  from rlogscan.route import Route
+  if not msgs and not events:
+    raise click.UsageError("give --msg or --event")
+  overrides, picks = parse_dbc(dbc_specs)
+  pick = _one_pick(picks)
+  t = open_target(target, root, n, seed, segments, overrides, download)
+  if isinstance(t, CarSegments):
+    present = t.present()
+    if len({s.rsplit("/", 1)[0] for s in present}) != 1:
+      raise click.UsageError("plot one route: give --segment of a single dongle/route")
+    from rlogscan import ccs
+    t = Route([ccs.local_path(s, t.root) for s in present], overrides)
+  tracks, meta = [], None
+  for spec in msgs:
+    _, message, msg_src, signals = parse_with(spec, "--msg", signals_needed=False)
+    tab = t.msg(message, msg_src if msg_src is not None else src, pick)
+    meta = meta or tab.meta
+    unknown = [s for s in signals if s not in tab or s in ("t", "segment", "src", "_row")]
+    if unknown:
+      raise click.BadParameter(f"no signal {unknown} in {tab.meta['message']}; there are {_own(tab)}",
+                               param_hint="--msg")
+    for s in sorted(set(tab["src"].tolist())):
+      rows = tab["src"] == s
+      for k in signals or _own(tab):
+        tracks.append(Track(f"{tab.meta['message']}.{k}", f"src {s}", tab["t"][rows], tab[k][rows].astype(float)))
+  for spec in events:
+    event, _, fields = spec.partition(":")
+    fields = [f for f in fields.split(",") if f]
+    if not event or not fields:
+      raise click.BadParameter(f"{spec!r}: use EVENT:FIELD[,FIELD], e.g. carState:vEgo", param_hint="--event")
+    tab = t.event(event, fields)
+    meta = meta or tab.meta
+    tracks += [Track(f"{event}.{k}", "event", tab["t"], tab[k].astype(float)) for k in fields]
+  page = timeline(tracks, meta.get("segment_starts", []), meta.get("segments", []), title or target)
+  with open(out, "w") as f:
+    f.write(page)
+  click.echo(f"{out}: {len(tracks)} tracks, {sum(len(tr.t) for tr in tracks)} points", err=True)
 
 
 def side_by_side(a, b, name_a: str, name_b: str):
