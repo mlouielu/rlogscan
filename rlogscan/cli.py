@@ -419,7 +419,7 @@ def plot(target, root, n, seed, segments, download, src, dbc_specs, msgs, events
     for s in sorted(set(tab["src"].tolist())):
       rows = tab["src"] == s
       for k in signals or _own(tab):
-        tracks.append(Track(f"{tab.meta['message']}.{k}", f"src {s}", tab["t"][rows], tab[k][rows].astype(float)))
+        tracks.append(Track(f"{tab.meta['message']}.{k}", describe_src(s), tab["t"][rows], tab[k][rows].astype(float)))
   for spec in events:
     event, _, fields = spec.partition(":")
     fields = [f for f in fields.split(",") if f]
@@ -432,6 +432,15 @@ def plot(target, root, n, seed, segments, download, src, dbc_specs, msgs, events
   with open(out, "w") as f:
     f.write(page)
   click.echo(f"{out}: {len(tracks)} tracks, {sum(len(tr.t) for tr in tracks)} points", err=True)
+
+
+def describe_src(src: int) -> str:
+  """what a src is: received on a bus, or openpilot's own frame sent to one (128 + bus) or rejected (192 + bus)"""
+  if src >= 192:
+    return f"src {src}: openpilot's, rejected for bus {src - 192}"
+  if src >= 128:
+    return f"src {src}: sent by openpilot on bus {src - 128}"
+  return f"src {src}: received on bus {src}"
 
 
 def side_by_side(a, b, name_a: str, name_b: str):
