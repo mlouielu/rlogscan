@@ -60,9 +60,9 @@ class CarSegments:
     """fn(Segment) for every downloaded segment: ({segment: result}, {segment: error})"""
     return map_segments([Segment(ccs.local_path(s, self.root), self.dbc) for s in self.present()], fn, workers)
 
-  def check(self, message, src=None, dbc=None, workers=WORKERS) -> "Check":
+  def check(self, message, src=None, dbc=None, workers=WORKERS, prepare=None) -> "Check":
     return check_segments([Segment(ccs.local_path(s, self.root), self.dbc) for s in self.present()], message, src,
-                          dbc, workers, self.platform_of)
+                          dbc, workers, self.platform_of, prepare)
 
 
 def map_segments(segments: list[Segment], fn, workers=WORKERS) -> tuple[dict, dict[str, str]]:
@@ -84,10 +84,15 @@ def map_segments(segments: list[Segment], fn, workers=WORKERS) -> tuple[dict, di
 
 
 def check_segments(segments: list[Segment], message, src=None, dbc=None, workers=WORKERS,
-                   platform_of: dict[str, str] | None = None) -> "Check":
-  """check over any segments (a route's too); platforms from each segment's carParams unless given"""
-  results, errors = map_segments(segments, lambda seg: _summarise(Route([seg.path], seg.dbc).msg(message, src, dbc)),
-                                 workers)
+                   platform_of: dict[str, str] | None = None, prepare=None) -> "Check":
+  """check over any segments (a route's too); platforms from each segment's carParams unless given. prepare(tab,
+  route), when given, makes the rows checked of each segment's: e.g. other messages joined, and a where"""
+  def one(seg):
+    r = Route([seg.path], seg.dbc)
+    tab = r.msg(message, src, dbc)
+    return _summarise(prepare(tab, r) if prepare else tab)
+
+  results, errors = map_segments(segments, one, workers)
   if platform_of is None:
     platform_of = {name: (r["meta"].get("platforms") or ["?"])[0] for name, r in results.items()}
   return Check.combine(message, src, results, errors, platform_of)

@@ -5,6 +5,7 @@
   rlogscan dump    TARGET --event carState --field vEgo --field aEgo
   rlogscan runs    TARGET --msg CRZ_INFO --where "STOPPING == 1"
   rlogscan check   TARGET --msg CRZ_INFO [--src 0]
+  rlogscan check   TARGET --msg CRZ_CTRL --src 0 --with CAM_LANEINFO@2:LAS_FAULT --max-age 0.6 --where "LAS_FAULT == 1"
   rlogscan compare TARGET --msg 0x361 --dbc mazda_2017 --dbc mazda_radar
 
 TARGET is a route (<dir>/<route> for <route>--<n>/rlog.zst, a CCS route directory, or one rlog) or
@@ -215,6 +216,46 @@ def _query(msg, event, fields, path, src, pick, picks_columns: bool):
   return (lambda r: r.msg(message, src, pick)), (list(fields) or None)
 
 
+def parse_with(spec: str) -> tuple[str, str | int, int | None, list[str]]:
+  """--with [PREFIX=]MSG[@SRC]:SIG[,SIG...]: the prefix of the columns it adds, the message, its src and signals"""
+  prefix, _, rest = spec.rpartition("=")
+  head, _, sigs = rest.partition(":")
+  message, _, src = head.partition("@")
+  signals = [s for s in sigs.split(",") if s]
+  if not message or not signals or (src and not src.isdigit()):
+    raise click.BadParameter(f"{spec!r}: use MSG[@SRC]:SIG[,SIG], e.g. CAM_LANEINFO@2:LAS_FAULT", param_hint="--with")
+  return (f"{prefix}_" if prefix else ""), parse_message(message), (int(src) if src else None), signals
+
+
+def _joining(query, withs, max_age):
+  """the query, then each --with message's latest signals joined onto its rows (Table.asof)"""
+  joins = [parse_with(w) for w in withs]
+  if max_age is not None and not joins:
+    raise click.UsageError("--max-age is for --with")
+
+  def joined(tab, r):
+    for prefix, message, src, signals in joins:
+      tab = tab.asof(r.msg(message, src), signals, max_age, prefix)
+    return tab
+  return ((lambda r: joined(query(r), r)) if joins else query), (joined if joins else None)
+
+
+def _joined_columns(tab) -> list[str]:
+  return [k for j in tab.meta.get("joined", []) for k in j["columns"]]
+
+
+def with_options(f):
+  """--with and --max-age: other messages' latest values on each row, usable in --where"""
+  for option in reversed([
+    click.option("--with", "withs", multiple=True,
+                 help="repeatable: [PREFIX=]MSG[@SRC]:SIG[,SIG], each row with that message's latest values (at or "
+                      "before it) and their age as MSG_age, e.g. CAM_LANEINFO@2:LAS_FAULT,CAMERA_BLINDED"),
+    click.option("--max-age", type=float, help="seconds: a --with value older than this is NaN"),
+  ]):
+    f = option(f)
+  return f
+
+
 @contextlib.contextmanager
 def _output(out):
   """the --out file, else stdout"""
@@ -239,22 +280,27 @@ def _own(tab) -> list[str]:
 @click.option("--field", "fields", multiple=True,
               help="repeatable: with --msg, only these signals; with --event, its fields (name, name[i], name[len])")
 @click.option("--path", help="for --event: '*' for every element of a list event, or steps a/b[1]")
+@with_options
 @click.option("--where", help='keep the rows where this holds, e.g. "(SPEED > 5) & (ACC_ACTIVE == 0)"')
 @click.option("--out", type=click.Path(dir_okay=False), help="the CSV file, else stdout")
 @friendly
-def dump(target, root, n, seed, segments, download, src, dbc_specs, msg, event, fields, path, where, out):
+def dump(target, root, n, seed, segments, download, src, dbc_specs, msg, event, fields, path, withs, max_age, where,
+         out):
   """the rows of a message or an event, as CSV"""
   overrides, picks = parse_dbc(dbc_specs)
   query, signals = _query(msg, event, fields, path, src, _one_pick(picks), picks_columns=True)
+  query, _ = _joining(query, withs, max_age)
   tabs = tables(open_target(target, root, n, seed, segments, overrides, download), query)
   if where:
     tabs = [tab.where(where) for tab in tabs]
   columns = None
   if signals:
-    unknown = [s for s in signals if s not in tabs[0]]
+    joined = _joined_columns(tabs[0])
+    unknown = [s for s in signals if s not in tabs[0] or s in joined]
     if unknown:
-      raise click.BadParameter(f"no signal {unknown}; there are {_own(tabs[0])}", param_hint="--field")
-    columns = ["t", "src", *signals]
+      own = [k for k in _own(tabs[0]) if k not in joined]
+      raise click.BadParameter(f"no signal {unknown}; there are {own}", param_hint="--field")
+    columns = ["t", "src", *signals, *joined]
   with _output(out) as f:
     write_csv(tabs, f, columns)
 
@@ -265,13 +311,16 @@ def dump(target, root, n, seed, segments, download, src, dbc_specs, msg, event, 
 @click.option("--event", help="an openpilot event, e.g. carState")
 @click.option("--field", "fields", multiple=True, help="with --event, its fields (repeatable)")
 @click.option("--path", help="for --event: '*' or steps a/b[1]")
+@with_options
 @click.option("--where", required=True, help='the condition, e.g. "STOPPING == 1"')
 @click.option("--out", type=click.Path(dir_okay=False), help="the CSV file, else stdout")
 @friendly
-def runs(target, root, n, seed, segments, download, src, dbc_specs, msg, event, fields, path, where, out):
+def runs(target, root, n, seed, segments, download, src, dbc_specs, msg, event, fields, path, withs, max_age, where,
+         out):
   """the stretches of consecutive rows where a condition holds, as CSV"""
   overrides, picks = parse_dbc(dbc_specs)
   query, _ = _query(msg, event, fields, path, src, _one_pick(picks), picks_columns=False)
+  query, _ = _joining(query, withs, max_age)
   t = open_target(target, root, n, seed, segments, overrides, download)
   tabs = [tab.where(where).runs() for tab in tables(t, query)]
   with _output(out) as f:
@@ -281,20 +330,27 @@ def runs(target, root, n, seed, segments, download, src, dbc_specs, msg, event, 
 @main.command()
 @target_options
 @click.option("--msg", required=True, help="a CAN message, by name or address")
+@with_options
+@click.option("--where", help='only the rows where this holds, e.g. "LAS_FAULT == 1" with --with')
 @friendly
-def check(target, root, n, seed, segments, download, src, dbc_specs, msg):
+def check(target, root, n, seed, segments, download, src, dbc_specs, msg, withs, max_age, where):
   """a message's frames, checksums, counters and signal values over every segment, as Markdown"""
   overrides, picks = parse_dbc(dbc_specs)
+  _, joined = _joining(None, withs, max_age)
+
+  def prepare(tab, r):
+    tab = joined(tab, r) if joined else tab
+    return tab.where(where) if where else tab
   t = open_target(target, root, n, seed, segments, overrides, download)
-  click.echo(_check(t, parse_message(msg), src, _one_pick(picks)).markdown())
+  click.echo(_check(t, parse_message(msg), src, _one_pick(picks), prepare if joined or where else None).markdown())
 
 
-def _check(t, message, src, pick):
+def _check(t, message, src, pick, prepare=None):
   from rlogscan.carsegments import CarSegments, check_segments
   if isinstance(t, CarSegments):
-    chk = t.check(message, src, pick)
+    chk = t.check(message, src, pick, prepare=prepare)
   else:
-    chk = check_segments(t.segments, message, src, pick)
+    chk = check_segments(t.segments, message, src, pick, prepare=prepare)
   for name, error in chk.errors.items():
     click.echo(f"{name}: {error}", err=True)
   if not chk.summary["segments"]:

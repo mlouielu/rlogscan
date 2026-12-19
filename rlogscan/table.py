@@ -4,6 +4,7 @@
   tab.where("STOPPING == 1")                       # the rows where an expression of the columns holds
   tab.where("(SPEED > 5) & (ACC_ACTIVE == 0)")
   tab.where("STOPPING == 1").runs()                # stretches of consecutive rows, one row each
+  crz.asof(cam, ["LAS_FAULT"], max_age=0.6)        # each row with another message's latest LAS_FAULT, and its age
   tab.meta                                         # provenance: segments, DBC sources, commits
 
 Expressions are numpy over the columns by name, with np, and no builtins.
@@ -66,6 +67,57 @@ class Table:
     if "segment_starts" in self.meta:
       cols["start_in_segment"] = t[starts] - np.asarray(self.meta["segment_starts"], np.float64)[seg[starts]]
     return Table(cols, self.meta)
+
+  def asof(self, other: "Table", columns=None, max_age: float | None = None, prefix: str = "") -> "Table":
+    """these rows with other's latest values at or before each, from the same segment: its columns (all its own by
+    default) and how old they are, as <prefix><columns> and <prefix><label>_age (label the message or event). A row
+    with no such value, or one older than max_age seconds, gets NaN (None in a column of text). meta["joined"]
+    records each join: from what, through which DBCs, the columns added"""
+    if "src" in other and len(np.unique(other["src"])) > 1:
+      raise ValueError(f"{_label(other)} is on several src {np.unique(other['src']).tolist()}: pick one")
+    if ("segment" in self) != ("segment" in other) or self.meta.get("segments") != other.meta.get("segments"):
+      raise ValueError("asof joins tables of the same segments (of one Route)")
+    columns = list(columns) if columns is not None else [k for k in other.names if k not in _BOOKKEEPING]
+    if unknown := [k for k in columns if k not in other]:
+      raise KeyError(f"no column {unknown} in {_label(other)}; there are {other.names}")
+    names = {k: f"{prefix}{k}" for k in columns} | {"_age": f"{prefix}{_label(other)}_age"}
+    if taken := [v for v in names.values() if v in self]:
+      raise ValueError(f"{taken} are columns already: give a prefix")
+
+    n = len(self)
+    found = np.full(n, -1)
+    age = np.full(n, np.nan)
+    groups = np.unique(self["segment"]) if "segment" in self else [None]
+    for g in groups:
+      rows = np.flatnonzero(self["segment"] == g) if g is not None else np.arange(n)
+      theirs = np.flatnonzero(other["segment"] == g) if g is not None else np.arange(len(other))
+      t_other = other["t"][theirs]
+      i = np.searchsorted(t_other, self["t"][rows], side="right") - 1  # the last at or before
+      has = i >= 0
+      a = self["t"][rows] - t_other[np.maximum(i, 0)] if len(theirs) else np.full(len(rows), np.inf)
+      if max_age is not None:
+        has &= a <= max_age
+      found[rows[has]] = theirs[i[has]]
+      age[rows[has]] = a[has]
+
+    cols = dict(self.columns)
+    has = found >= 0
+    for k in columns:
+      v = other[k]
+      numeric = v.dtype.kind in "biuf"
+      out = np.full(n, np.nan) if numeric else np.full(n, None, object)
+      out[has] = v[found[has]]
+      cols[names[k]] = out
+    cols[names["_age"]] = age
+    joined = {"from": _label(other), "dbc": other.meta.get("dbc"), "columns": list(names.values()), "max_age": max_age}
+    return Table(cols, self.meta | {"joined": [*self.meta.get("joined", []), joined]})
+
+
+_BOOKKEEPING = ("t", "segment", "src", "_row", "checksum_ok", "counter_ok")
+
+
+def _label(tab: Table) -> str:
+  return str(tab.meta.get("message") or tab.meta.get("event") or "other")
 
 
 def concat(tables: list[Table], meta: dict | None = None) -> Table:
