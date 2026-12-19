@@ -117,9 +117,9 @@ tbody tr { cursor: pointer; }
 tbody tr:hover, tbody tr.current { background: color-mix(in srgb, var(--s1) 12%, transparent); }
 td.flags { white-space: normal; color: var(--ink-2); }
 .stops { max-height: 260px; overflow: auto; }
-#readout { position: sticky; top: 0; z-index: 2; background: var(--surface); border: 1px solid var(--border);
-           border-radius: 8px; padding: 6px 12px; margin-bottom: 12px; min-height: 2em;
-           font-variant-numeric: tabular-nums; }
+#head { position: sticky; top: 0; z-index: 2; background: var(--surface); border: 1px solid var(--border);
+        border-radius: 8px; padding: 6px 12px 0; margin-bottom: 10px; }  /* a panel's border and padding: aligned */
+#readout { min-height: 1.4em; font-variant-numeric: tabular-nums; }
 .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 10px;
          padding: 8px 12px 6px; }
 .panel h2 { font-size: 13px; font-weight: 600; margin: 0 0 4px; }
@@ -135,7 +135,7 @@ td.flags { white-space: normal; color: var(--ink-2); }
 .lane .value { font-weight: 600; margin-left: auto; padding-right: 8px; font-variant-numeric: tabular-nums; }
 .axis-gutter { flex: none; }
 canvas { flex: 1; min-width: 0; display: block; cursor: crosshair; }
-.axis-row { display: flex; padding: 0 13px; }  /* a panel's padding and border */
+.axis-row { display: flex; }
 #axis { height: 24px; }
 </style>
 </head>
@@ -144,9 +144,11 @@ canvas { flex: 1; min-width: 0; display: block; cursor: crosshair; }
 <div class="hint">wheel: zoom &middot; drag: pan &middot; double click: whole route &middot; hover: every value at that
 time &middot; shaded red: no frames (a gap) &middot; shaded gray: a stop</div>
 <div id="stops"></div>
+<div id="head">
 <div id="readout">&nbsp;</div>
-<div id="panels"></div>
 <div class="axis-row"><div class="axis-gutter" id="axis-gutter"></div><canvas id="axis"></canvas></div>
+</div>
+<div id="panels"></div>
 <div id="notes"></div>
 <script>
 const DATA = __DATA__;
@@ -286,7 +288,26 @@ function setup(c) {
 }
 const xOf = (x, w) => (x - view[0]) / (view[1] - view[0]) * w;
 
-function backdrop(g, w, h) {  // stops in gray, segment starts dashed
+function timeTicks(w) {  // the times to mark, about every 90 px, on round numbers
+  const step = niceStep(view[1] - view[0], Math.max(2, Math.floor(w / 90)));
+  const out = [];
+  for (let x = Math.ceil(view[0] / step) * step; x <= view[1]; x += step) out.push(+x.toFixed(6));
+  return [out, step];
+}
+function timeLabel(x, step) {  // m:ss once the ticks are a minute or more apart, else seconds
+  if (step >= 60) {
+    const m = Math.floor(x / 60), sec = Math.round(x - 60 * m);
+    return m + ":" + String(sec).padStart(2, "0");
+  }
+  return fmt(x) + " s";
+}
+
+function backdrop(g, w, h) {  // time gridlines, stops in gray, segment starts dashed
+  g.strokeStyle = css("--grid"); g.lineWidth = 1;
+  for (const x of timeTicks(w)[0]) {
+    const px = Math.round(xOf(x, w)) + 0.5;
+    g.beginPath(); g.moveTo(px, 0); g.lineTo(px, h); g.stroke();
+  }
   g.fillStyle = css("--stop"); g.globalAlpha = 0.12;
   for (const st of stops) {
     const a = xOf(st.t0, w), b = xOf(st.t1, w);
@@ -406,12 +427,15 @@ function drawAxis() {
   g.clearRect(0, 0, w, h);
   g.fillStyle = css("--muted"); g.strokeStyle = css("--axis"); g.font = "11px system-ui, sans-serif";
   g.textBaseline = "alphabetic";
-  const step = niceStep(view[1] - view[0], Math.max(2, Math.floor(w / 90)));
-  for (let x = Math.ceil(view[0] / step) * step; x <= view[1]; x += step) {
+  const [xs, step] = timeTicks(w);
+  for (const x of xs) {
     const px = Math.round(xOf(x, w)) + 0.5;
-    g.beginPath(); g.moveTo(px, 0); g.lineTo(px, 5); g.stroke();
-    g.fillText(fmt(+x.toFixed(6)) + " s", px + 2, 17);
+    g.beginPath(); g.moveTo(px, h - 6); g.lineTo(px, h); g.stroke();  // ticks point down, into the panels
+    const label = timeLabel(x, step);
+    if (px + 3 + g.measureText(label).width <= w) g.fillText(label, px + 3, h - 8);  // whole, or not at all
   }
+  g.strokeStyle = css("--axis");
+  g.beginPath(); g.moveTo(0, h - 0.5); g.lineTo(w, h - 0.5); g.stroke();
 }
 
 function where(x) {  // the segment at x, x within it, and the stop it is in
