@@ -163,6 +163,17 @@ def test_a_lone_segment_without_carparams_needs_dbc(without_carparams):
   assert len(Route([path], dbc={0: [PT]}).msg("STEER_TORQUE_SENSOR", src=0)) > 0
 
 
+def test_asof_joins_another_message_of_the_route():
+  r = Route([ccs.fetch(MAZDA)])
+  crz, cam = r.msg("CRZ_CTRL", src=0), r.msg("CAM_LANEINFO", src=2)
+  tab = crz.asof(cam, ["LAS_FAULT"], max_age=0.6)
+  i = np.searchsorted(cam["t"], crz["t"], side="right") - 1
+  fresh = (i >= 0) & (crz["t"] - cam["t"][np.maximum(i, 0)] <= 0.6)
+  assert fresh.mean() > 0.9
+  np.testing.assert_array_equal(tab["LAS_FAULT"][fresh], cam["LAS_FAULT"][i[fresh]])
+  assert np.isnan(tab["LAS_FAULT"][~fresh]).all() and (tab["CAM_LANEINFO_age"][fresh] <= 0.6).all()
+
+
 def test_unknown_message_fails(route):
   with pytest.raises(KeyError):
     route.msg("NOT_A_MESSAGE")
