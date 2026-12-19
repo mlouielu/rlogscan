@@ -14,6 +14,8 @@ For *using* rlogscan, see `skills/rlogscan/SKILL.md` and the README. This file i
   overrides.
 - `rlogscan/route.py`: `Segment` and `Route` (`msg`, `event`). `table.py`: `Table` (`where`, `runs`, `asof`).
 - `rlogscan/ccs.py`, `carsegments.py`: commaCarSegments download via huggingface_hub, `CarSegments`, `map`, `check`.
+- `rlogscan/plot.py`: the self-contained HTML timeline (panels of `Series`), used by `plot` and `stopgo`.
+- `rlogscan/stopgo.py`: stops from carState, and the stopgo page; a brand's CAN panels are data in `CAN_PANELS`.
 - `rlogscan/cli.py`: the click CLI. Each command is a thin layer over the Python API.
 
 ## Build and test

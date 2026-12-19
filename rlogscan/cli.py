@@ -8,6 +8,7 @@
   rlogscan check   TARGET --msg CRZ_CTRL --src 0 --with CAM_LANEINFO@2:LAS_FAULT --max-age 0.6 --where "LAS_FAULT == 1"
   rlogscan compare TARGET --msg 0x361 --dbc mazda_2017 --dbc mazda_radar
   rlogscan plot    TARGET --msg CRZ_CTRL@0:CRZ_ACTIVE --msg ENGINE_DATA:SPEED --event carState:vEgo --out t.html
+  rlogscan stopgo  ROUTE --out stops.html        every stop, what ended it, and the plan, command and car on one axis
 
 TARGET is a route (<dir>/<route> for <route>--<n>/rlog.zst, a CCS route directory, or one rlog) or
 ccs:PLATFORM[,PLATFORM], downloaded into --root (or RLOGSCAN_CCS), all of it, --n of it (--seed to sample), or the
@@ -392,46 +393,72 @@ def compare(target, root, n, seed, segments, download, src, dbc_specs, msg, out)
 @click.option("--out", required=True, type=click.Path(dir_okay=False), help="the HTML file to write")
 @friendly
 def plot(target, root, n, seed, segments, download, src, dbc_specs, msgs, events, title, out):
-  """a timeline of signals, a track each on one time axis: a self-contained HTML page to open in a browser"""
-  from rlogscan.carsegments import CarSegments
-  from rlogscan.plot import Track, timeline
-  from rlogscan.route import Route, segment_key
+  """a timeline of signals on one time axis, each signal's srcs overlaid: a self-contained HTML page"""
+  from rlogscan.plot import LANES, LINES, Panel, Series, timeline
   if not msgs and not events:
     raise click.UsageError("give --msg or --event")
   overrides, picks = parse_dbc(dbc_specs)
   pick = _one_pick(picks)
-  t = open_target(target, root, n, seed, segments, overrides, download)
-  if isinstance(t, CarSegments):
-    present = t.present()
-    if len({s.rsplit("/", 1)[0] for s in present}) != 1:
-      raise click.UsageError("plot one route: give --segment of a single dongle/route")
-    from rlogscan import ccs
-    t = Route([ccs.local_path(s, t.root) for s in sorted(present, key=segment_key)], overrides)
-  tracks, meta = [], None
+  r = _one_route(open_target(target, root, n, seed, segments, overrides, download), overrides)
+  panels = []
   for spec in msgs:
     _, message, msg_src, signals = parse_with(spec, "--msg", signals_needed=False)
-    tab = t.msg(message, msg_src if msg_src is not None else src, pick)
-    meta = meta or tab.meta
+    tab = r.msg(message, msg_src if msg_src is not None else src, pick)
     unknown = [s for s in signals if s not in tab or s in ("t", "segment", "src", "_row")]
     if unknown:
       raise click.BadParameter(f"no signal {unknown} in {tab.meta['message']}; there are {_own(tab)}",
                                param_hint="--msg")
-    for s in sorted(set(tab["src"].tolist())):
-      rows = tab["src"] == s
-      for k in signals or _own(tab):
-        tracks.append(Track(f"{tab.meta['message']}.{k}", describe_src(s), tab["t"][rows], tab[k][rows].astype(float)))
+    srcs = sorted(set(tab["src"].tolist()))
+    for k in signals or _own(tab):
+      series = [Series(f"{tab.meta['message']}.{k}", describe_src(s), tab["t"][tab["src"] == s],
+                       tab[k][tab["src"] == s].astype(float)) for s in srcs]
+      flag = all(np.isin(s.v[~np.isnan(s.v)], (0, 1)).all() for s in series)  # 0/1: a lane per src
+      panels.append(Panel(f"{tab.meta['message']}.{k}", "", LANES if flag else LINES, series))
   for spec in events:
     event, _, fields = spec.partition(":")
     fields = [f for f in fields.split(",") if f]
     if not event or not fields:
       raise click.BadParameter(f"{spec!r}: use EVENT:FIELD[,FIELD], e.g. carState:vEgo", param_hint="--event")
-    tab = t.event(event, fields)
-    meta = meta or tab.meta
-    tracks += [Track(f"{event}.{k}", "event", tab["t"], tab[k].astype(float)) for k in fields]
-  page = timeline(tracks, meta.get("segment_starts", []), meta.get("segments", []), title or target)
+    tab = r.event(event, fields)
+    panels += [Panel(f"{event}.{k}", "", LINES, [Series(f"{event}.{k}", "event", tab["t"], tab[k].astype(float))])
+               for k in fields]
+  page = timeline(panels, [seg.start for seg in r.segments], [seg.name for seg in r.segments], title or target)
   with open(out, "w") as f:
     f.write(page)
-  click.echo(f"{out}: {len(tracks)} tracks, {sum(len(tr.t) for tr in tracks)} points", err=True)
+  series = [s for p in panels for s in p.series]
+  click.echo(f"{out}: {len(series)} series in {len(panels)} panels, {sum(len(s.t) for s in series)} points", err=True)
+
+
+@main.command()
+@target_options
+@click.option("--title", help="the page's title, else the route")
+@click.option("--out", required=True, type=click.Path(dir_okay=False), help="the HTML file to write")
+@friendly
+def stopgo(target, root, n, seed, segments, download, src, dbc_specs, title, out):
+  """a route's stops and resumes: each stop listed with what ended it and what went wrong around it, and
+  openpilot's plan, command and state against the car's own on one time axis (HTML)"""
+  from rlogscan.stopgo import view
+  if src is not None or dbc_specs and parse_dbc(dbc_specs)[1]:
+    raise click.UsageError("--src and a --dbc name are for queries of one message, not stopgo")
+  overrides, _ = parse_dbc(dbc_specs)
+  r = _one_route(open_target(target, root, n, seed, segments, overrides, download), overrides)
+  page, stops = view(r, title)
+  with open(out, "w") as f:
+    f.write(page)
+  click.echo(f"{out}: {len(stops)} stops", err=True)
+
+
+def _one_route(t, overrides):
+  """the target as one Route: a ccs: target must name segments of a single route"""
+  from rlogscan import ccs
+  from rlogscan.carsegments import CarSegments
+  from rlogscan.route import Route, segment_key
+  if not isinstance(t, CarSegments):
+    return t
+  present = t.present()
+  if len({s.rsplit("/", 1)[0] for s in present}) != 1:
+    raise click.UsageError("plot one route: give --segment of a single dongle/route")
+  return Route([ccs.local_path(s, t.root) for s in sorted(present, key=segment_key)], overrides)
 
 
 def describe_src(src: int) -> str:

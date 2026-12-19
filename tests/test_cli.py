@@ -121,35 +121,55 @@ def test_with_joins_another_messages_latest_values():
 
 def plotted(path) -> dict:
   page = path.read_text()
-  return json.loads(page[page.index("const DATA = ") + 13:page.index(";\nconst tracks")])
+  return json.loads(page[page.index("const DATA = ") + 13:page.index(";\nconst panels")])
 
 
-def test_plot_writes_each_signals_frames(route_dir, tmp_path):
+def test_plot_overlays_each_signals_srcs(route_dir, tmp_path):
   out = tmp_path / "timeline.html"
   result = run("plot", route_dir, "--msg", "STEER_TORQUE_SENSOR@0:STEER_TORQUE_DRIVER",
-               "--msg", "STEERING_LKA:STEER_REQUEST", "--out", out)
+               "--msg", "STEERING_LKA:STEER_REQUEST,STEER_TORQUE_CMD", "--out", out)
   data = plotted(out)
   r = Route(route_dir)
   tab, lka = r.msg("STEER_TORQUE_SENSOR", src=0), r.msg("STEERING_LKA")
   start = tab.meta["segment_starts"][0]
-  assert [(tr["name"], tr["where"]) for tr in data["tracks"]] == [
-    ("STEER_TORQUE_SENSOR.STEER_TORQUE_DRIVER", "src 0: received on bus 0"),
-    ("STEERING_LKA.STEER_REQUEST", "src 2: received on bus 2"),
-    ("STEERING_LKA.STEER_REQUEST", "src 128: sent by openpilot on bus 0")]  # a track per src
-  np.testing.assert_allclose(data["tracks"][0]["t"], tab["t"] - start, atol=1e-4)
-  np.testing.assert_array_equal(data["tracks"][0]["v"], tab["STEER_TORQUE_DRIVER"])
-  assert len(data["tracks"][2]["t"]) == (lka["src"] == 128).sum()
+  # a panel per signal, a series per src in it; a 0/1 signal in lanes
+  assert [(p["title"], p["kind"], [s["where"] for s in p["series"]]) for p in data["panels"]] == [
+    ("STEER_TORQUE_SENSOR.STEER_TORQUE_DRIVER", "lines", ["src 0: received on bus 0"]),
+    ("STEERING_LKA.STEER_REQUEST", "lanes", ["src 2: received on bus 2", "src 128: sent by openpilot on bus 0"]),
+    ("STEERING_LKA.STEER_TORQUE_CMD", "lines", ["src 2: received on bus 2", "src 128: sent by openpilot on bus 0"])]
+  first = data["panels"][0]["series"][0]
+  np.testing.assert_allclose(first["t"], tab["t"] - start, atol=1e-4)
+  np.testing.assert_array_equal(first["v"], tab["STEER_TORQUE_DRIVER"])
+  assert len(data["panels"][2]["series"][1]["t"]) == (lka["src"] == 128).sum()
   t = tab["t"]  # a value is drawn held for 5 mean intervals at most: past that, a gap
-  assert data["tracks"][0]["hold"] == pytest.approx(5 * (t[-1] - t[0]) / (len(t) - 1))
+  assert first["hold"] == pytest.approx(5 * (t[-1] - t[0]) / (len(t) - 1))
   assert [s["name"] for s in data["segments"]] == SEGMENTS and data["segments"][0]["t"] == 0
-  assert "3 tracks" in result.stderr and "<script src" not in out.read_text()  # nothing loaded from outside
+  assert "5 series in 3 panels" in result.stderr and "<script src" not in out.read_text()  # nothing from outside
   run("plot", route_dir, "--event", "carState:vEgo", "--out", out)
-  assert plotted(out)["tracks"][0]["name"] == "carState.vEgo"
+  assert plotted(out)["panels"][0]["title"] == "carState.vEgo"
   two_routes = ["--segment", SEGMENTS[0], "--segment", MAZDA]
   assert "plot one route" in run("plot", "ccs:TOYOTA_RAV4_TSS2,MAZDA_CX5_2022", *two_routes, "--msg", "X", "--out", out,
                                  code=2).output
   assert "no signal ['NOPE']" in run("plot", route_dir, "--msg", "STEERING_LKA:NOPE", "--out", out, code=2).output
   assert "give --msg or --event" in run("plot", route_dir, "--out", out, code=2).output
+
+
+def test_stopgo_shows_the_cars_can_with_value_names(route_dir, tmp_path):
+  """CCS logs carry no carState: the CAN panels and the health strip, the openpilot fields noted as missing"""
+  out = tmp_path / "stopgo.html"
+  result = run("stopgo", ccs.local_path(MAZDA), "--out", out)
+  data = plotted(out)
+  panels = {p["title"]: p for p in data["panels"]}
+  assert "0 stops" in result.stderr and data["stops"] == []
+  assert {"Speed", "Acceleration", "Car state (CAN)", "Frames arriving"} <= set(panels)
+  hold = next(s for s in panels["Car state (CAN)"]["series"] if s["name"] == "EPB.HOLD_STATE")
+  assert hold["labels"] == {"1": "INIT", "2": "IDLE", "3": "HOLDING", "5": "RELEASING"}
+  speed = next(s for s in panels["Speed"]["series"] if s["name"].startswith("ENGINE_DATA.SPEED"))
+  kmh = Route([ccs.local_path(MAZDA)]).msg("ENGINE_DATA", src=0)["SPEED"]
+  np.testing.assert_allclose(speed["v"], kmh / 3.6, atol=1e-5)  # in m/s, as the panel's other series
+  assert "not in this log: carState.vEgo" in data["notes"]
+  assert "are for queries of one message" in run("stopgo", ccs.local_path(MAZDA), "--src", 0, "--out", out,
+                                                code=2).output
 
 
 def test_ccs_segments_come_out_in_segment_order():

@@ -33,6 +33,7 @@ traps.
 | One message against another's latest frame | `--with MSG@SRC:SIG[,SIG] --max-age S`, on dump, runs or check |
 | Two DBCs' reading of one message | `rlogscan compare TARGET --msg 0x361 --dbc A --dbc B` |
 | Signals over time, for a person to look at | `rlogscan plot ROUTE --msg MSG@SRC:SIG,SIG --event carState:vEgo --out t.html` |
+| How stop and go behaved on a drive | `rlogscan stopgo ROUTE --out stops.html`; in Python `rlogscan.stopgo.find_stops(route)` |
 | An openpilot event (carState, controlsState, ...) | `rlogscan dump TARGET --event carState --field vEgo` |
 | Logic the CLI can't express | Python: `CarSegments(...).map(fn)` |
 
