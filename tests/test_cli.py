@@ -2,13 +2,14 @@
 import csv
 import io
 
+import click
 import numpy as np
 import pytest
 from click.testing import CliRunner
 
 from rlogscan import ccs
 from rlogscan.carsegments import CarSegments, check_segments
-from rlogscan.cli import main, parse_dbc, parse_message, parse_path
+from rlogscan.cli import main, parse_dbc, parse_message, parse_path, parse_with
 from rlogscan.reader import ALL
 from rlogscan.route import Route
 
@@ -91,6 +92,30 @@ def test_a_ccs_target_says_what_it_downloads(route_dir):
   assert "3 of 3 segments" in result.stdout and not ccs.local_path(absent).exists()
   assert "downloading" not in run(*args).stderr  # all there
   assert "are for ccs: targets" in run("dump", route_dir, "--msg", "X", "--no-download", code=2).output
+
+
+def test_parse_with():
+  assert parse_with("CAM_LANEINFO@2:LAS_FAULT,CAMERA_BLINDED") == ("", "CAM_LANEINFO", 2,
+                                                                    ["LAS_FAULT", "CAMERA_BLINDED"])
+  assert parse_with("cam=0x28f:S1") == ("cam_", 0x28F, None, ["S1"])
+  for bad in ("CAM_LANEINFO", "CAM_LANEINFO@x:S1", ":S1"):
+    with pytest.raises(click.BadParameter):
+      parse_with(bad)
+
+
+def test_with_joins_another_messages_latest_values():
+  mazda = ccs.local_path(MAZDA)
+  args = ["--msg", "CRZ_CTRL", "--src", 0, "--with", "CAM_LANEINFO@2:LAS_FAULT", "--max-age", 0.6]
+  r = Route([mazda])
+  tab = r.msg("CRZ_CTRL", src=0).asof(r.msg("CAM_LANEINFO", src=2), ["LAS_FAULT"], 0.6)
+  out = rows(run("dump", mazda, *args, "--field", "FSC_MALFUNCTION"))
+  assert list(out[0]) == ["segment", "t", "src", "FSC_MALFUNCTION", "LAS_FAULT", "CAM_LANEINFO_age"]
+  np.testing.assert_array_equal([float(x["LAS_FAULT"]) for x in out], tab["LAS_FAULT"])
+  out = run("check", mazda, *args, "--where", "LAS_FAULT == 0").stdout
+  assert f"{(tab['LAS_FAULT'] == 0).sum()} frames" in out and "| LAS_FAULT | 0 | 0 |" in out
+  assert "--max-age is for --with" in run("dump", mazda, "--msg", "CRZ_CTRL", "--max-age", 1, code=2).output
+  assert "give a prefix" in run("dump", mazda, *args, "--with", "CAM_LANEINFO@2:LAS_FAULT", code=1).output
+  assert "cam_LAS_FAULT" in run("dump", mazda, *args, "--with", "cam=CAM_LANEINFO@2:LAS_FAULT").stdout.split("\n")[0]
 
 
 def test_compare(route_dir):

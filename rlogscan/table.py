@@ -71,7 +71,8 @@ class Table:
   def asof(self, other: "Table", columns=None, max_age: float | None = None, prefix: str = "") -> "Table":
     """these rows with other's latest values at or before each, from the same segment: its columns (all its own by
     default) and how old they are, as <prefix><columns> and <prefix><label>_age (label the message or event). A row
-    with no such value, or one older than max_age seconds, gets NaN (None in a column of text)"""
+    with no such value, or one older than max_age seconds, gets NaN (None in a column of text). meta["joined"]
+    records each join: from what, through which DBCs, the columns added"""
     if "src" in other and len(np.unique(other["src"])) > 1:
       raise ValueError(f"{_label(other)} is on several src {np.unique(other['src']).tolist()}: pick one")
     if ("segment" in self) != ("segment" in other) or self.meta.get("segments") != other.meta.get("segments"):
@@ -108,7 +109,8 @@ class Table:
       out[has] = v[found[has]]
       cols[names[k]] = out
     cols[names["_age"]] = age
-    return Table(cols, self.meta)
+    joined = {"from": _label(other), "dbc": other.meta.get("dbc"), "columns": list(names.values()), "max_age": max_age}
+    return Table(cols, self.meta | {"joined": [*self.meta.get("joined", []), joined]})
 
 
 _BOOKKEEPING = ("t", "segment", "src", "_row", "checksum_ok", "counter_ok")
