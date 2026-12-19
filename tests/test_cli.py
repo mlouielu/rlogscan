@@ -136,3 +136,11 @@ def test_warnings_are_one_line(tmp_path):
   result = run("dump", ccs.local_path(MAZDA), "--msg", "SHORT", "--dbc", f"0={dbc}")
   assert "warning: DBC cli_layout: SHORT.OVER reaches byte 2 of the 2-byte message\n" in result.stderr
   assert "_load_source" not in result.stderr and result.stdout.startswith("segment,t,src,OVER")
+
+
+def test_quiet_silences_the_layout_warning(tmp_path, monkeypatch):
+  monkeypatch.setenv("RLOGSCAN_QUIET", "")  # recorded, so removed after: --quiet sets it for the process
+  dbc = tmp_path / "cli_quiet.dbc"
+  dbc.write_text('BO_ 100 SHORT: 2 XXX\n SG_ OVER : 15|16@0+ (1,0) [0|65535] "" XXX\n\n')
+  result = run("--quiet", "dump", ccs.local_path(MAZDA), "--msg", "SHORT", "--dbc", f"0={dbc}")
+  assert "warning" not in result.stderr and result.stdout.startswith("segment,t,src,OVER")
