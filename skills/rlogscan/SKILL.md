@@ -63,9 +63,10 @@ TARGET is any of these:
   other messages. `rlogscan -q` or `RLOGSCAN_QUIET=1` silences it.
 - **Output:** CSV goes to stdout, except check and a CCS compare, which write Markdown. Per-segment errors go to
   stderr and the other segments go on. For a quiet run use `2>/dev/null`, but read stderr on the first run.
-- **Message rate:**
-  - `runs --where "t > 0"` gives one run per segment and src; the rate is `(rows - 1) / duration`.
-  - In Python, `1 / np.median(np.diff(tab["t"]))`.
+- **Message rate:** `check` prints each src's rate in Hz and its longest gap between frames, naming the segment
+  where the gap is. Per segment, the gap is in `chk.per_segment["max_gap"]`.
+  - Frames carry the time of their CAN batch, so per-frame intervals can be 0. Rates are frames over their span,
+    not one over the median interval.
 
 ## Recipes
 

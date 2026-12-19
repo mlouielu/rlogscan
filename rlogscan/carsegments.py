@@ -10,8 +10,9 @@
 map runs in threads (the reader and zstd release the GIL), 8 by default, past which it gets no faster; a segment
 whose fn raises is reported in errors, the others go on. check summarises each segment's rows of the message (as
 Route.msg gives them, its DBCs chosen from the segment's own carParams unless dbc= overrides) and combines them:
-frames, checksum pass rate, counter continuity, the worst segment, and per signal its range, the share of segments
-where it changes, and its values when there are few. Results cite public segment names (dongle/route/segment).
+frames, checksum pass rate, counter continuity, the worst segment, each src's rate in Hz and longest gap between
+frames (between the rows kept, when prepare filters them), and per signal its range, the share of segments where it
+changes, and its values when there are few. Results cite public segment names (dongle/route/segment).
 """
 import random
 from concurrent.futures import ThreadPoolExecutor
@@ -100,7 +101,13 @@ def check_segments(segments: list[Segment], message, src=None, dbc=None, workers
 
 def _summarise(tab: Table) -> dict:
   signals = [k for k in tab.names if k not in ("t", "segment", "src", "_row", "checksum_ok", "counter_ok")]
-  out = {"rows": len(tab), "srcs": sorted(set(tab["src"].tolist())), "meta": tab.meta, "signals": {}}
+  out = {"rows": len(tab), "srcs": sorted(set(tab["src"].tolist())), "meta": tab.meta, "signals": {}, "rate": {}}
+  for s in out["srcs"]:
+    # frames over their span, not the median interval: frames share the time of the CAN batch they came in, so a
+    # message faster than the batches has intervals of 0. A dropout shows as the longest interval
+    t = tab["t"][tab["src"] == s]
+    if len(t) > 1 and t[-1] > t[0]:
+      out["rate"][s] = ((len(t) - 1) / float(t[-1] - t[0]), float(np.diff(t).max()))
   for k in ("checksum_ok", "counter_ok"):
     if k in tab:
       out[k] = int(tab[k].sum())
@@ -144,7 +151,9 @@ class Check:
 
     per_segment = Table({"segment": np.array(names, object), "platform": np.array([platform_of[s] for s in names],
                                                                                  object),
-                         "rows": rows, "checksum_ok": column("checksum_ok"), "counter_ok": column("counter_ok")})
+                         "rows": rows, "checksum_ok": column("checksum_ok"), "counter_ok": column("counter_ok"),
+                         "max_gap": np.array([max((g for _, g in results[s].get("rate", {}).values()), default=np.nan)
+                                              for s in names])})
 
     summary = {"message": message, "src": src, "segments": len(names), "with_message": len(seen),
                "frames": int(rows.sum()), "errors": len(errors)}
@@ -158,6 +167,13 @@ class Check:
       if rows[i] and r and min(r) < 1 and (worst is None or min(r) < worst[0]):
         worst = (min(r), name)
     summary["worst"], summary["worst_ok"] = (worst[1], worst[0]) if worst else (None, None)
+    # per src: the median of the segments' rates, and the longest gap of any, with its segment
+    summary["rate"] = {}
+    for src_ in sorted({k for s in seen for k in results[s].get("rate", {})}):
+      per = {s: results[s]["rate"][src_] for s in seen if src_ in results[s].get("rate", {})}
+      gap_in = max(per, key=lambda s: per[s][1])
+      summary["rate"][src_] = {"hz": float(np.median([hz for hz, _ in per.values()])), "max_gap": per[gap_in][1],
+                               "max_gap_in": gap_in}
 
     sig_names = list(results[seen[0]]["signals"]) if seen else []
     sigs = {"signal": [], "min": [], "max": [], "changes": [], "values": []}
@@ -187,8 +203,12 @@ class Check:
              f"segments, {s['frames']} frames" + (f" (src {s['src']})" if s["src"] is not None else ""),
              "", f"checksum ok {pct(s['checksum_ok'])}, counter continuous {pct(s['counter_ok'])}"
              + (f", worst `{s['worst']}` ({pct(s['worst_ok'])})" if s["worst"] else "")
-             + (f"; {s['errors']} errors" if s["errors"] else ""),
-             "", "| signal | min | max | changes in | values |", "|---|---|---|---|---|"]
+             + (f"; {s['errors']} errors" if s["errors"] else "")]
+    rates = [f"src {src}: {r['hz']:.1f} Hz, longest gap {r['max_gap']:.3f} s (`{r['max_gap_in']}`)"
+             for src, r in s.get("rate", {}).items()]
+    if rates:
+      lines += ["", "rate " + "; ".join(rates)]
+    lines += ["", "| signal | min | max | changes in | values |", "|---|---|---|---|---|"]
     for i, name in enumerate(self.signals["signal"]):
       values = self.signals["values"][i]
       shown = "many" if values is None else ", ".join(f"{v:g}" for v in values[:max_values]) + (

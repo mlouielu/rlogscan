@@ -35,7 +35,7 @@ R=logs/00000001--abcdef0123              # a route: <dir>/<route>, a CCS route d
 rlogscan dump  $R --msg CRZ_INFO --src 0 --where "STOPPING == 1" --field ACCEL_CMD --out stops.csv
 rlogscan dump  $R --event carState --field vEgo --field aEgo
 rlogscan runs  $R --msg CRZ_INFO --src 0 --where "STOPPING == 1"      # each stop: segment, start in it, duration
-rlogscan check $R --msg CRZ_INFO --src 0                               # Markdown: rates, ranges, values
+rlogscan check $R --msg CRZ_INFO --src 0                               # Markdown: Hz, gaps, rates, ranges, values
 
 export RLOGSCAN_CCS=/data/ccs                                          # or --root: where CCS segments go
 rlogscan check   ccs:MAZDA_CX5_2022 --msg CRZ_INFO --src 0             # every segment; --n 200 --seed 0 to sample
