@@ -10,7 +10,8 @@ start, each segment's start marked. A value holds until the next frame, as a CAN
 than 5 of its series' mean intervals: past that the line breaks (and a lane's gap is shaded), so a dropout never
 draws as a steady value. Stops, when given, are listed in a table above; a row zooms to the stop, and they are
 shaded on every panel. The wheel zooms, a drag pans, a double click resets, and hovering shows every series' value
-at that time (the last at or before it, - in a gap). Nothing is loaded from outside the page.
+at that time (the last frame at or before it, - in a gap): that frame is marked with a dot, and its time is given
+beside the value. Zoomed in, every frame gets a dot. Nothing is loaded from outside the page.
 """
 import html as _html
 import json
@@ -128,11 +129,13 @@ td.flags { white-space: normal; color: var(--ink-2); }
 .key { display: inline-flex; align-items: baseline; gap: 6px; }
 .swatch { width: 12px; height: 3px; border-radius: 2px; display: inline-block; transform: translateY(-3px); }
 .key .value { font-weight: 600; font-variant-numeric: tabular-nums; min-width: 4ch; }
+.at { color: var(--muted); font-variant-numeric: tabular-nums; }
 .key .where, .lane .where { color: var(--muted); }
 .body { display: flex; }
-.lanes-labels { width: 300px; flex: none; }  /* LABELS_W */
+.lanes-labels { width: 360px; flex: none; }  /* LABELS_W */
 .lane { height: 22px; line-height: 22px; display: flex; gap: 6px; overflow: hidden; white-space: nowrap; }
-.lane .value { font-weight: 600; margin-left: auto; padding-right: 8px; font-variant-numeric: tabular-nums; }
+.lane .value { font-weight: 600; margin-left: auto; font-variant-numeric: tabular-nums; }
+.lane .at { padding-right: 8px; font-size: 11px; }
 .axis-gutter { flex: none; }
 canvas { flex: 1; min-width: 0; display: block; cursor: crosshair; }
 .axis-row { display: flex; }
@@ -168,10 +171,11 @@ function lastAtOrBefore(t, x) {  // index of the last t <= x, -1 before the firs
   while (a < b) { const m = (a + b) >> 1; if (t[m] <= x) a = m + 1; else b = m; }
   return a - 1;
 }
-function valueAt(s, x) {
+function frameAt(s, x) {  // the frame read at x: the last at or before it, -1 before the first or in a gap
   const i = lastAtOrBefore(s.t, x);
-  return i < 0 || x - s.t[i] > s.hold ? null : s.v[i];
+  return i < 0 || x - s.t[i] > s.hold ? -1 : i;
 }
+const DENSE = 6;  // px per frame: zoomed in past this, every frame gets a dot
 
 let lo = Infinity, hi = -Infinity;
 for (const p of panels) for (const s of p.series) {
@@ -197,7 +201,7 @@ const full = [lo, hi];
 let view = full.slice(), cursor = null, current = -1;
 
 // ***** layout *****
-const LANE = 22, LINES_H = 150, LABELS_W = 300;  // every canvas starts LABELS_W in: one time, one x
+const LANE = 22, LINES_H = 150, LABELS_W = 360;  // every canvas starts LABELS_W in: one time, one x
 const container = document.getElementById("panels");
 for (const p of panels) {
   const box = el("div", "panel");
@@ -213,8 +217,8 @@ for (const p of panels) {
       for (const v of s.v) if (v !== null) { vmin = Math.min(vmin, v); vmax = Math.max(vmax, v); }
       const key = el("span", "key");
       const sw = el("span", "swatch"); sw.style.background = "var(" + s.color + ")";
-      s.valueEl = el("span", "value", "");
-      key.append(sw, s.valueEl, el("span", null, s.name), el("span", "where", s.where));
+      s.valueEl = el("span", "value", ""); s.atEl = el("span", "at", "");
+      key.append(sw, s.valueEl, s.atEl, el("span", null, s.name), el("span", "where", s.where));
       legend.appendChild(key);
     });
     if (!isFinite(vmin)) { vmin = 0; vmax = 1; }
@@ -231,8 +235,8 @@ for (const p of panels) {
     for (const s of p.series) {
       const lane = el("div", "lane");
       lane.title = s.name + " " + s.where;
-      s.valueEl = el("span", "value", "");
-      lane.append(el("span", null, s.name), el("span", "where", s.where), s.valueEl);
+      s.valueEl = el("span", "value", ""); s.atEl = el("span", "at", "");
+      lane.append(el("span", null, s.name), el("span", "where", s.where), s.valueEl, s.atEl);
       labels.appendChild(lane);
     }
     body.appendChild(labels);
@@ -341,11 +345,24 @@ function niceStep(span, n) {
   return 10 * p;
 }
 
+function visibleRange(p) {  // the y range of the frames in view, zero kept in it: zoomed in, a stop fills the panel
+  let lo = Infinity, hi = -Infinity;
+  for (const s of p.series) {
+    const a = Math.max(0, lastAtOrBefore(s.t, view[0])), b = lastAtOrBefore(s.t, view[1]);  // the frames on screen
+    for (let i = a; i <= b; i++) if (s.v[i] !== null) { lo = Math.min(lo, s.v[i]); hi = Math.max(hi, s.v[i]); }
+  }
+  if (!isFinite(lo)) return p.range;
+  lo = Math.min(lo, 0); hi = Math.max(hi, 0);
+  if (hi - lo < 1e-9) hi = lo + 1;
+  const pad = (hi - lo) * 0.08;
+  return [lo - pad, hi + pad];
+}
+
 function drawLines(p) {
   const [g, w, h] = setup(p.canvas);
   g.clearRect(0, 0, w, h);
   backdrop(g, w, h);  // gaps aren't shaded here, where they'd cover the other series: the lines break
-  const [vmin, vmax] = p.range;
+  const [vmin, vmax] = visibleRange(p);
   const yOf = v => h - (v - vmin) / (vmax - vmin) * h;
   g.font = "11px system-ui, sans-serif"; g.fillStyle = css("--muted"); g.textBaseline = "middle";
   const step = niceStep(vmax - vmin, 4);
@@ -390,8 +407,23 @@ function drawLines(p) {
     }
     g.strokeStyle = css(s.color); g.lineWidth = 2; g.lineJoin = "round";
     g.stroke(path);
+    const first = Math.max(0, lastAtOrBefore(t, view[0])), shown = end - first + 1;
+    if (shown * DENSE < w) {  // zoomed in: a dot per frame, the samples behind the steps
+      g.fillStyle = css(s.color);
+      for (let j = first; j <= end; j++) {
+        if (v[j] !== null) { g.beginPath(); g.arc(xOf(t[j], w), yOf(v[j]), 2, 0, 2 * Math.PI); g.fill(); }
+      }
+    }
   }
   cursorLine(g, w, h);
+  if (cursor === null) return;
+  for (const s of p.series) {  // the frame each value is read from: a dot, ringed in the surface
+    const i = frameAt(s, cursor);
+    if (i < 0 || s.v[i] === null) continue;
+    g.beginPath(); g.arc(xOf(s.t[i], w), yOf(s.v[i]), 4, 0, 2 * Math.PI);
+    g.fillStyle = css(s.color); g.fill();
+    g.lineWidth = 2; g.strokeStyle = css("--surface"); g.stroke();
+  }
 }
 
 function drawLanes(p) {
@@ -416,6 +448,20 @@ function drawLanes(p) {
       if ((hasNames || v !== 1) && xb - xa > g.measureText(text).width + 6) {
         g.fillStyle = css("--ink"); g.fillText(text, Math.max(xa, 0) + 3, y + LANE / 2 - 1);
       }
+    }
+    const first = Math.max(0, lastAtOrBefore(s.t, view[0])), end = lastAtOrBefore(s.t, view[1]) + 1;
+    if ((end - first) * DENSE < w) {  // zoomed in: a tick per frame along the lane's foot
+      g.strokeStyle = css("--muted"); g.lineWidth = 1;
+      for (let j = first; j < Math.min(end + 1, s.t.length); j++) {
+        const x = Math.round(xOf(s.t[j], w)) + 0.5;
+        g.beginPath(); g.moveTo(x, y + LANE - 5); g.lineTo(x, y + LANE - 1); g.stroke();
+      }
+    }
+    const i = cursor === null ? -1 : frameAt(s, cursor);
+    if (i >= 0) {  // the frame read at the cursor
+      g.beginPath(); g.arc(xOf(s.t[i], w), y + LANE / 2 - 1, 4, 0, 2 * Math.PI);
+      g.fillStyle = css("--ink"); g.fill();
+      g.lineWidth = 2; g.strokeStyle = css("--surface"); g.stroke();
     }
   });
   cursorLine(g, w, h);
@@ -453,7 +499,9 @@ function draw() {
   readout.textContent = cursor === null ? "hover a panel to read every value at that time"
     : "t = " + cursor.toFixed(3) + " s" + where(cursor);
   for (const p of panels) for (const s of p.series) {
-    s.valueEl.textContent = cursor === null ? "" : named(s, valueAt(s, cursor));
+    const i = cursor === null ? -1 : frameAt(s, cursor);
+    s.valueEl.textContent = cursor === null ? "" : i < 0 ? "-" : named(s, s.v[i]);
+    s.atEl.textContent = i < 0 ? "" : "@ " + s.t[i].toFixed(3) + " s";  // which frame: its time
   }
 }
 
