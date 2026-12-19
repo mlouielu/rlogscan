@@ -4,8 +4,9 @@
 
 Time is seconds from the first segment's start, with each segment's start marked. The page draws every frame,
 a pixel's frames as their min-max range when zoomed out, and holds each value until the next frame, as a CAN signal
-holds. The wheel zooms, a drag pans, a double click resets, and hovering shows each track's value at that time (the
-last at or before it). Nothing is loaded from outside the page.
+holds, but for no longer than 5 of the track's mean intervals: past that the line breaks and the gap is shaded, so a
+dropout is never drawn as a steady value. The wheel zooms, a drag pans, a double click resets, and hovering shows each
+track's value at that time (the last at or before it, - in a gap). Nothing is loaded from outside the page.
 """
 import html as _html
 import json
@@ -30,11 +31,19 @@ def _numbers(a: np.ndarray, digits: int) -> list:
   return out
 
 
+def _hold(t: np.ndarray) -> float | None:
+  """how long a value is drawn held with no new frame: 5 of the track's mean intervals; past it, a gap. None (for
+  ever) with fewer than two frames"""
+  if len(t) < 2 or t[-1] <= t[0]:
+    return None
+  return 5 * float(t[-1] - t[0]) / (len(t) - 1)
+
+
 def timeline(tracks: list[Track], segment_starts: list[float], segment_names: list[str], title: str) -> str:
   t0 = float(segment_starts[0]) if segment_starts else min((float(tr.t[0]) for tr in tracks if len(tr.t)), default=0)
   data = {
     "tracks": [{"name": tr.name, "where": tr.where, "t": _numbers(np.asarray(tr.t) - t0, 4),
-                "v": _numbers(tr.v, 6)} for tr in tracks],
+                "v": _numbers(tr.v, 6), "hold": _hold(tr.t)} for tr in tracks],
     "segments": [{"t": float(s) - t0, "name": n} for s, n in zip(segment_starts, segment_names, strict=True)],
   }
   payload = json.dumps(data, separators=(",", ":"), allow_nan=False).replace("</", "<\\/")
@@ -101,6 +110,7 @@ function lastAtOrBefore(t, x) {  // index of the last t <= x, -1 before the firs
 
 const container = document.getElementById("tracks");
 for (const tr of tracks) {
+  if (tr.hold === null) tr.hold = Infinity;  // one frame: held for ever
   let vmin = Infinity, vmax = -Infinity;
   for (const v of tr.v) if (v !== null) { vmin = Math.min(vmin, v); vmax = Math.max(vmax, v); }
   const seen = isFinite(vmin);
@@ -143,46 +153,69 @@ function drawSegments(g, w, h) {
 function drawTrack(tr) {
   const [g, w, h] = setup(tr.canvas);
   g.clearRect(0, 0, w, h);
+  const t = tr.t, v = tr.v, hold = tr.hold;
+  let i = Math.max(0, lastAtOrBefore(t, view[0]));
+  const end = Math.min(t.length - 1, lastAtOrBefore(t, view[1]) + 1);
+  g.fillStyle = css("--cursor"); g.globalAlpha = 0.1;  // the gaps: no frame for longer than a value holds
+  for (let j = i; j < end; j++) {
+    if (t[j + 1] - t[j] > hold) {
+      const a = xOf(t[j], w), b = xOf(t[j + 1], w);
+      g.fillRect(a, 0, Math.max(1, b - a), h);
+    }
+  }
+  g.globalAlpha = 1;
   drawSegments(g, w, h);
   const pad = 6, [vmin, vmax] = tr.range;
   const yOf = v => h - pad - (v - vmin) / (vmax - vmin) * (h - 2 * pad);
-  const t = tr.t, v = tr.v;
-  let i = Math.max(0, lastAtOrBefore(t, view[0]));
-  const end = Math.min(t.length - 1, lastAtOrBefore(t, view[1]) + 1);
-  const path = new Path2D();
-  let open = false, lastX = 0;
-  if (end - i > 2 * w) {  // zoomed out: each pixel column's frames as their first, range and last value
+  const runs = [];  // stretches of frames each held until the next, as [x, y] points
+  let run = null;
+  const point = (x, y) => { if (!run) runs.push(run = []); run.push([x, y]); };
+  const frames = end - i + 1;
+  if (frames > 2 * w) {  // zoomed out: each pixel column's frames as their first, range and last value
     let px = null, first = 0, mn = 0, mx = 0, last = 0;
     const flush = () => {
       if (px === null) return;
       const x = px + 0.5;
-      if (!open) { path.moveTo(x, yOf(first)); open = true; } else path.lineTo(x, yOf(first));
-      path.lineTo(x, yOf(mn)); path.lineTo(x, yOf(mx)); path.lineTo(x, yOf(last)); path.lineTo(x + 1, yOf(last));
-      lastX = x + 1;
+      point(x, yOf(first)); point(x, yOf(mn)); point(x, yOf(mx)); point(x, yOf(last)); point(x + 1, yOf(last));
+      px = null;
     };
     for (; i <= end; i++) {
-      if (v[i] === null) { flush(); px = null; open = false; continue; }
+      if (v[i] === null) { flush(); run = null; continue; }
+      if (i > 0 && t[i] - t[i - 1] > hold) { flush(); run = null; }
       const p = Math.floor(xOf(t[i], w));
       if (p !== px) { flush(); px = p; first = mn = mx = last = v[i]; }
       else { mn = Math.min(mn, v[i]); mx = Math.max(mx, v[i]); last = v[i]; }
     }
     flush();
-  } else {  // a step per frame: the value holds until the next
+  } else {  // a step per frame: the value holds until the next, or for at most hold
     for (; i <= end; i++) {
-      if (v[i] === null) { open = false; continue; }
+      if (v[i] === null) { run = null; continue; }
       const x = xOf(t[i], w), y = yOf(v[i]);
-      const nx = i + 1 < t.length ? xOf(t[i + 1], w) : x;
-      if (!open) { path.moveTo(x, y); open = true; } else path.lineTo(x, y);
-      path.lineTo(nx, y); lastX = nx;
+      const next = i + 1 < t.length ? t[i + 1] : t[i];
+      point(x, y);
+      if (next - t[i] > hold) { point(xOf(t[i] + hold / 5, w), y); run = null; }
+      else point(xOf(next, w), y);
     }
   }
+  const path = new Path2D();
+  for (const r of runs) { path.moveTo(r[0][0], r[0][1]); for (const [x, y] of r) path.lineTo(x, y); }
   if (tr.flag) {  // a 0/1 signal: the time it's 1, filled
     g.save(); g.globalAlpha = 0.18; g.fillStyle = css("--line");
-    const fill = new Path2D(path); fill.lineTo(lastX, yOf(0)); fill.lineTo(0, yOf(0)); fill.closePath();
-    g.fill(fill); g.restore();
+    for (const r of runs) {
+      const fill = new Path2D(); fill.moveTo(r[0][0], yOf(0));
+      for (const [x, y] of r) fill.lineTo(x, y);
+      fill.lineTo(r[r.length - 1][0], yOf(0)); fill.closePath(); g.fill(fill);
+    }
+    g.restore();
   }
   g.strokeStyle = css("--line"); g.lineWidth = 1.5; g.lineJoin = "round";
   g.stroke(path);
+  if (frames < w / 8) {  // few frames in view: mark each
+    g.fillStyle = css("--line");
+    for (let j = Math.max(0, lastAtOrBefore(t, view[0])); j <= end; j++) {
+      if (v[j] !== null) { g.beginPath(); g.arc(xOf(t[j], w), yOf(v[j]), 2.5, 0, 2 * Math.PI); g.fill(); }
+    }
+  }
   if (cursor !== null) {
     const x = xOf(cursor, w);
     g.strokeStyle = css("--cursor"); g.lineWidth = 1;
@@ -222,7 +255,7 @@ function draw() {
   readout.textContent = "t = " + cursor.toFixed(3) + " s" + segmentAt(cursor);
   for (const tr of tracks) {
     const i = lastAtOrBefore(tr.t, cursor);
-    tr.valueEl.textContent = i < 0 ? "-" : fmt(tr.v[i]);
+    tr.valueEl.textContent = i < 0 || cursor - tr.t[i] > tr.hold ? "-" : fmt(tr.v[i]);  // none in a gap
   }
 }
 
