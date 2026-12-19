@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from rlogscan import ccs
-from rlogscan.route import Route, Segment
+from rlogscan.route import Route, Segment, segment_key
 from rlogscan.table import Table
 
 WORKERS = 8
@@ -142,7 +142,7 @@ class Check:
 
   @classmethod
   def combine(cls, message, src, results: dict[str, dict], errors: dict[str, str], platform_of) -> "Check":
-    names = sorted(results)
+    names = sorted(results, key=segment_key)
     seen = [s for s in names if results[s]["rows"]]
     rows = np.array([results[s]["rows"] for s in names], np.int64)
 

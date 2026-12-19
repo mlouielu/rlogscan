@@ -134,7 +134,7 @@ def open_target(target, root, n, seed, segments, dbc, download=True):
 def tables(t, fn) -> list:
   """fn(Route) for the target: the route's one Table, or one per CCS segment (failures reported on stderr)"""
   from rlogscan.carsegments import CarSegments
-  from rlogscan.route import Route
+  from rlogscan.route import Route, segment_key
   if not isinstance(t, CarSegments):
     return [fn(t)]
   results, errors = t.map(lambda seg: fn(Route([seg.path], seg.dbc)))
@@ -142,7 +142,7 @@ def tables(t, fn) -> list:
     click.echo(f"{name}: {error}", err=True)
   if not results:
     raise click.ClickException("no segment gave a result")
-  return [results[k] for k in sorted(results)]
+  return [results[k] for k in sorted(results, key=segment_key)]
 
 
 def _fmt(v) -> str:
@@ -395,7 +395,7 @@ def plot(target, root, n, seed, segments, download, src, dbc_specs, msgs, events
   """a timeline of signals, a track each on one time axis: a self-contained HTML page to open in a browser"""
   from rlogscan.carsegments import CarSegments
   from rlogscan.plot import Track, timeline
-  from rlogscan.route import Route
+  from rlogscan.route import Route, segment_key
   if not msgs and not events:
     raise click.UsageError("give --msg or --event")
   overrides, picks = parse_dbc(dbc_specs)
@@ -406,7 +406,7 @@ def plot(target, root, n, seed, segments, download, src, dbc_specs, msgs, events
     if len({s.rsplit("/", 1)[0] for s in present}) != 1:
       raise click.UsageError("plot one route: give --segment of a single dongle/route")
     from rlogscan import ccs
-    t = Route([ccs.local_path(s, t.root) for s in present], overrides)
+    t = Route([ccs.local_path(s, t.root) for s in sorted(present, key=segment_key)], overrides)
   tracks, meta = [], None
   for spec in msgs:
     _, message, msg_src, signals = parse_with(spec, "--msg", signals_needed=False)
