@@ -133,8 +133,9 @@ def test_plot_writes_each_signals_frames(route_dir, tmp_path):
   tab, lka = r.msg("STEER_TORQUE_SENSOR", src=0), r.msg("STEERING_LKA")
   start = tab.meta["segment_starts"][0]
   assert [(tr["name"], tr["where"]) for tr in data["tracks"]] == [
-    ("STEER_TORQUE_SENSOR.STEER_TORQUE_DRIVER", "src 0"), ("STEERING_LKA.STEER_REQUEST", "src 2"),
-    ("STEERING_LKA.STEER_REQUEST", "src 128")]  # a track per src
+    ("STEER_TORQUE_SENSOR.STEER_TORQUE_DRIVER", "src 0: received on bus 0"),
+    ("STEERING_LKA.STEER_REQUEST", "src 2: received on bus 2"),
+    ("STEERING_LKA.STEER_REQUEST", "src 128: sent by openpilot on bus 0")]  # a track per src
   np.testing.assert_allclose(data["tracks"][0]["t"], tab["t"] - start, atol=1e-4)
   np.testing.assert_array_equal(data["tracks"][0]["v"], tab["STEER_TORQUE_DRIVER"])
   assert len(data["tracks"][2]["t"]) == (lka["src"] == 128).sum()
