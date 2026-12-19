@@ -1,36 +1,37 @@
-"""Stop and go on a route: each stop found, and a page to see what led to it and to the resume.
+"""Stop and go on a route: each stop found, its chain of milestones timed, and a card per stop to read it by.
 
   stops = find_stops(route)                    # [{"t0", "t1", "segment", ...}], from carState
-  page, stops = view(route)                    # the stopgo page: the stops listed, panels over the whole route
+  data = load(route)                           # every signal the cards read, each segment read once
+  card = describe(stop, data)                  # milestones, the go and its wavers, who launched, delays, flags
+  page, cards = view(route)                    # the stopgo page: a summary table, then a card per stop
 
-A stop is a stretch of carState.standstill, joined across segment boundaries. Each is described by what ended it
-(openpilot resuming, the driver's gas, or nothing: the route ended or long control was off) and flagged by what
-happened around it: long control disengaging, the driver braking, and from the car's CAN, its radar falling silent
-or reporting an error.
+A stop is a stretch of carState.standstill, joined across segment boundaries. Its card answers three questions:
+who held the car and from when; who asked to go, when, and whether the request wavered (shouldStop going back up
+before the car moved); and how long each link took from that request to the car moving, a late or missing link
+marked. openpilot's milestones (the planner, long control, the driver, cruise) are the same on every car; a brand's
+(its stop bits, its radar, its body hold) are data in BRAND_MILESTONES and BRAND_ROWS, Mazda's for now.
 
-The panels are openpilot's (carState, carControl, longitudinalPlan, radarState), the same on every car, and the
-car's own CAN for the brands listed in CAN_PANELS; a signal the log or DBC lacks is left out and named in the page's
-notes. Speeds are in m/s and accelerations in m/s², so a panel's series share one axis.
+The card's charts are lanes grouped by actor in causal order (driver, planner, long control, openpilot on the wire,
+radar, cruise, body, car), with plain labels and the signal's name on hover, timed from the stop's standstill and
+from its go.
 """
 from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple
 
 import numpy as np
 
-from rlogscan.plot import LANES, LINES, Panel, Series, timeline
-
-WINDOW = 15.0  # s shown either side of a stop
 GAS_BEFORE_RESUME = 1.0  # s: gas pressed this close before the car moves is the driver resuming
-SILENT = 0.5  # s without the radar's frames: a dropout
+STOP_WINDOW = (-6.0, 7.0)  # s around the standstill
+LAUNCH_WINDOW = (-1.5, 3.0)  # s around the go
+SHORT_STOP = 8.0  # s: a stop shorter than this gets one chart, standstill to moving
+SILENCED_AGAIN = 3.0  # s: the radar silenced again this soon after its release is flagged
 
 
 class Event(NamedTuple):
-  """an openpilot event's field: path into the event (e.g. ("leadOne",)), the field, a name for the page"""
+  """an openpilot event's field: path into the event (e.g. ("actuators",)), the field"""
   event: str
   path: tuple
   field: str
-  scale: float = 1.0
-  zero_is_none: bool = False  # 0 means "no value", as a lead's dRel without a lead
 
   @property
   def name(self):
@@ -38,88 +39,137 @@ class Event(NamedTuple):
 
 
 class Can(NamedTuple):
-  """a CAN signal on a src (None: every src the message is on, a series each), its value scaled"""
+  """a CAN signal on a src"""
   message: str
   signal: str
-  src: int | None = 0
-  scale: float = 1.0
-  unit_note: str = ""
+  src: int
+
+  @property
+  def name(self):
+    return f"{self.message}.{self.signal} (src {self.src})"
 
 
-# panels: (title, unit, kind, items)
-OPENPILOT_PANELS = [
-  ("Speed", "m/s", LINES, [Event("carState", (), "vEgo"), Event("radarState", ("leadOne",), "vLead")]),
-  ("Lead distance", "m", LINES, [Event("radarState", ("leadOne",), "dRel", zero_is_none=True)]),
-  ("Acceleration", "m/s²", LINES, [Event("longitudinalPlan", (), "aTarget"),
-                                   Event("carControl", ("actuators",), "accel"),
-                                   Event("carState", (), "aEgo")]),
-  ("openpilot state", "", LANES, [Event("carControl", (), "longActive"), Event("longitudinalPlan", (), "shouldStop"),
-                                  Event("carState", (), "standstill"), Event("carState", ("cruiseState",), "enabled"),
-                                  Event("carState", ("cruiseState",), "standstill"),
-                                  Event("carState", (), "gasPressed"), Event("carState", (), "brakePressed")]),
+class Uds(NamedTuple):
+  """the diagnostic requests sent to an address on a src: 10 02 opens a session (and silences the ECU), 3E keeps
+  it, 10 01 closes it"""
+  address: int
+  src: int
+
+  @property
+  def name(self):
+    return f"UDS to {self.address:#x} (src {self.src})"
+
+
+class Frames(NamedTuple):
+  """a message arriving on a src: 1 per frame, so its silences show"""
+  message: str
+  src: int
+
+  @property
+  def name(self):
+    return f"{self.message} frames (src {self.src})"
+
+
+class Row(NamedTuple):
+  group: str
+  label: str
+  source: Event | Can | Uds | Frames
+  kind: str  # "state", "line" or "events"
+  labels: dict | None = None
+
+
+LONG_STATES = {0: "off", 1: "pid", 2: "stopping", 3: "starting"}
+UDS_NAMES = {1: "10 01 release", 2: "10 02 silence", 3: "3E keep"}
+GROUPS = ["Driver", "Planner", "Long control", "openpilot on the wire", "Radar", "Cruise", "Body", "Car"]
+
+STANDSTILL, V_EGO = Event("carState", (), "standstill"), Event("carState", (), "vEgo")
+A_EGO = Event("carState", (), "aEgo")
+GAS, BRAKE = Event("carState", (), "gasPressed"), Event("carState", (), "brakePressed")
+CRUISE = Event("carState", ("cruiseState",), "enabled")
+SHOULD_STOP, A_TARGET = Event("longitudinalPlan", (), "shouldStop"), Event("longitudinalPlan", (), "aTarget")
+LONG_ACTIVE = Event("carControl", (), "longActive")
+LONG_STATE = Event("carControl", ("actuators",), "longControlState")
+ACCEL = Event("carControl", ("actuators",), "accel")
+STOP_EVENTS = [STANDSTILL, V_EGO, GAS, BRAKE, LONG_ACTIVE]
+
+ROWS = [
+  Row("Driver", "gas pressed", GAS, "state"),
+  Row("Driver", "brake pressed", BRAKE, "state"),
+  Row("Planner", "should stop", SHOULD_STOP, "state"),
+  Row("Planner", "target accel (m/s²)", A_TARGET, "line"),
+  Row("Long control", "active", LONG_ACTIVE, "state"),
+  Row("Long control", "state", LONG_STATE, "state", LONG_STATES),
+  Row("Long control", "accel command (m/s²)", ACCEL, "line"),
+  Row("Cruise", "enabled", CRUISE, "state"),
+  Row("Car", "standstill", STANDSTILL, "state"),
+  Row("Car", "speed (m/s)", V_EGO, "line"),
+  Row("Car", "accel (m/s²)", A_EGO, "line"),
 ]
-
-# per brand, the car's CAN: the series go into the panels of the same title, or new ones; "Frames arriving" lanes
-# show where each message falls silent
-CAN_PANELS = {
+BRAND_ROWS = {
   "MAZDA": [
-    ("Speed", "m/s", LINES, [Can("ENGINE_DATA", "SPEED", 0, 1 / 3.6, "km/h ÷ 3.6")]),
-    ("Acceleration", "m/s²", LINES, [Can("CRZ_INFO", "ACCEL_CMD", 128), Can("CRZ_INFO", "ACCEL_CMD", 0)]),
-    ("Pedals", "", LINES, [Can("ENGINE_DATA", "PEDAL_GAS", 0)]),
-    ("Brake pressure", "", LINES, [Can("BRAKE", "BRAKE_PRESSURE", 0)]),
-    ("Car state (CAN)", "", LANES, [
-      Can("CRZ_INFO", "ACC_ACTIVE", 128), Can("CRZ_INFO", "STOPPING", 128), Can("CRZ_INFO", "RESUME_UNLATCHING", 128),
-      Can("CRZ_INFO", "ACC_ACTIVE", 0), Can("CRZ_INFO", "STOPPING", 0), Can("CRZ_INFO", "RESUME_UNLATCHING", 0),
-      Can("CRZ_INFO", "ERROR_STATUS", 0), Can("CRZ_CTRL", "CRZ_ACTIVE", 0), Can("CRZ_CTRL", "RADAR_HAS_LEAD", 0),
-      Can("CRZ_CTRL", "RADAR_LEAD_RELATIVE_DISTANCE", 0), Can("EPB", "HOLD_STATE", 0), Can("GEAR", "BRAKE_HOLD", 0),
-      Can("PEDALS", "STANDSTILL", 0), Can("CRZ_BTNS", "RES", None)]),
+    Row("Driver", "RES button", Can("CRZ_BTNS", "RES", 0), "state"),
+    Row("Driver", "SET+ button", Can("CRZ_BTNS", "SET_P", 0), "state"),
+    Row("Driver", "SET- button", Can("CRZ_BTNS", "SET_M", 0), "state"),
+    Row("openpilot on the wire", "accel sent", Can("CRZ_INFO", "ACCEL_CMD", 128), "line"),
+    Row("openpilot on the wire", "stop bits", Can("CRZ_INFO", "STOPPING", 128), "state"),
+    Row("openpilot on the wire", "unlatch pulse", Can("CRZ_INFO", "RESUME_UNLATCHING", 128), "state"),
+    Row("openpilot on the wire", "radar session", Uds(0x764, 128), "events", UDS_NAMES),
+    Row("Radar", "frames arriving", Frames("CRZ_INFO", 0), "state"),
+    Row("Radar", "error status", Can("CRZ_INFO", "ERROR_STATUS", 0), "state"),
+    Row("Radar", "accel it sends", Can("CRZ_INFO", "ACCEL_CMD", 0), "line"),
+    Row("Cruise", "cruise active (CAN)", Can("CRZ_CTRL", "CRZ_ACTIVE", 0), "state"),
+    Row("Body", "hold state", Can("EPB", "HOLD_STATE", 0), "state"),
+    Row("Body", "brake hold", Can("GEAR", "BRAKE_HOLD", 0), "state"),
   ],
 }
-HEALTH = {"MAZDA": [("CRZ_INFO", 0), ("CRZ_INFO", 128), ("CRZ_INFO", 130), ("CRZ_CTRL", 0), ("RADAR_DISTANCE", 0),
-                    ("ENGINE_DATA", 0)]}
-RADAR = {"MAZDA": [("CRZ_INFO", 0)]}  # the messages whose silence is the radar's dropout
-RADAR_ERROR = {"MAZDA": ("CRZ_INFO", "ERROR_STATUS", 0)}  # a change in it is flagged
+BRAND_MILESTONES = {
+  "MAZDA": {
+    "stop_bits": Can("CRZ_INFO", "STOPPING", 128),
+    "pulse": Can("CRZ_INFO", "RESUME_UNLATCHING", 128),
+    "radar": Frames("CRZ_INFO", 0),
+    "radar_error": Can("CRZ_INFO", "ERROR_STATUS", 0),
+    "uds": Uds(0x764, 128),
+    "hold": Can("EPB", "HOLD_STATE", 0),
+    "hold_latched": 3, "hold_releasing": 5, "hold_idle": 2,
+  },
+}
 
 
-def _src_name(src: int) -> str:
-  if src >= 192:
-    return f"src {src}, rejected"
-  if src >= 128:
-    return f"src {src}, openpilot's"
-  return f"src {src}"
-
+# ***** loading *****
 
 def _events(route, items: list[Event]) -> dict[Event, tuple[np.ndarray, np.ndarray]]:
   """the events' fields over the route: each segment read once, in threads; a field the log lacks is absent"""
-  groups: dict[tuple, list[str]] = {}
-  for e in items:
-    groups.setdefault((e.event, e.path), [])
-    if e.field not in groups[(e.event, e.path)]:
-      groups[(e.event, e.path)].append(e.field)
-
   def one(seg):
     log = seg.log()
     out = {}
-    for (event, path), fields in groups.items():
-      for f in fields:  # one at a time: a field one cereal lacks mustn't lose the others
-        try:
-          out[(event, path, f)] = log.get(event, [f], path=list(path))
-        except ValueError:
-          pass
+    for e in items:  # one at a time: a field one cereal lacks mustn't lose the others
+      try:
+        out[e] = log.get(e.event, [e.field], path=list(e.path))
+      except ValueError:
+        pass
     return out
 
   with ThreadPoolExecutor(8) as pool:
     per_segment = list(pool.map(one, route.segments))
   found = {}
   for e in items:
-    parts = [p[(e.event, e.path, e.field)] for p in per_segment if (e.event, e.path, e.field) in p]
+    parts = [p[e] for p in per_segment if e in p]
     if parts and sum(len(t) for t, _ in parts):
-      t = np.concatenate([t for t, _ in parts])
-      v = np.concatenate([a[:, 0] for _, a in parts]).astype(np.float64) * e.scale
-      if e.zero_is_none:
-        v[v == 0] = np.nan
-      found[e] = (t, v)
+      found[e] = (np.concatenate([t for t, _ in parts]), np.concatenate([a[:, 0] for _, a in parts]).astype(float))
   return found
+
+
+class Data(NamedTuple):
+  """every series the cards read, by source, as (t, v) in log seconds, and their value names"""
+  series: dict
+  labels: dict
+  brand: str | None
+  starts: list[float]  # each segment's start
+  names: list[str]
+  notes: list[str]
+
+  def get(self, source):
+    return self.series.get(source)
 
 
 def _brand(route) -> str | None:
@@ -133,36 +183,115 @@ def _brand(route) -> str | None:
   return None
 
 
-STOP_EVENTS = [Event("carState", (), "standstill"), Event("carState", (), "vEgo"),
-               Event("carState", (), "gasPressed"), Event("carState", (), "brakePressed"),
-               Event("carControl", (), "longActive")]
+def _uds(route, s: Uds) -> tuple[np.ndarray, np.ndarray]:
+  """the session requests to s.address, as UDS_NAMES numbers"""
+  ts, vs = [], []
+  for seg in route.segments:
+    f = seg.frames
+    sel = (f.address == s.address) & (f.src == s.src)
+    for t, d in zip(f.t[sel].tolist(), f.dat[sel].tolist(), strict=True):
+      b = int(d).to_bytes(8, "little")
+      kind = {(0x10, 0x01): 1, (0x10, 0x02): 2}.get((b[1], b[2]), 3 if b[1] == 0x3E else None)
+      if kind is not None:
+        ts.append(t)
+        vs.append(kind)
+  return np.array(ts, float), np.array(vs, float)
+
+
+def load(route) -> Data:
+  from rlogscan.decode import load_dbc, value_names
+  brand = _brand(route)
+  rows = ROWS + BRAND_ROWS.get(brand, [])
+  events = [r.source for r in rows if isinstance(r.source, Event)]
+  series: dict = dict(_events(route, list(dict.fromkeys(events + STOP_EVENTS))))
+  notes = [f"not in this log: {e.name}" for e in events if e not in series]
+  if brand not in BRAND_ROWS:
+    notes.append(f"no CAN rows for {brand or 'this car'}: openpilot's own only")
+  labels: dict = {}
+  tables: dict = {}
+  for r in rows:
+    s = r.source
+    if isinstance(s, Uds):
+      series[s] = _uds(route, s)
+      continue
+    if not isinstance(s, (Can, Frames)):
+      continue
+    if s.message not in tables:
+      try:
+        tables[s.message] = route.msg(s.message)
+      except (KeyError, ValueError) as e:
+        tables[s.message] = None
+        notes.append(f"{s.message}: {e.args[0] if e.args else e}")
+    tab = tables[s.message]
+    if tab is None:
+      continue
+    on = tab["src"] == s.src
+    if isinstance(s, Frames):
+      series[s] = (tab["t"][on], np.ones(int(on.sum())))
+      continue
+    if s.signal not in tab:
+      notes.append(f"not in the DBC: {s.message}.{s.signal}")
+      continue
+    series[s] = (tab["t"][on], tab[s.signal][on].astype(float))
+    for d in tab.meta.get("dbc", []):  # the value names of the DBC that decoded it
+      source = d["name"] if d["file"].startswith("generated:") else d["file"]
+      address = load_dbc(source).name_to_msg[tab.meta["message"]].address
+      names = value_names(source).get((address, s.signal))
+      if names:
+        labels[s] = names
+  return Data(series, labels, brand, [seg.start for seg in route.segments], [seg.name for seg in route.segments],
+              notes)
+
+
+# ***** finding and timing *****
+
+def _at(tv, x, default=0.0):
+  """the value at or before x"""
+  if tv is None:
+    return default
+  t, v = tv
+  i = np.searchsorted(t, x, side="right") - 1
+  return float(v[i]) if i >= 0 else default
+
+
+def _edges(tv, a, b, up=True, to=None) -> list[float]:
+  """the times in (a, b] the series turns on (up) or off, or turns to the value `to`"""
+  if tv is None:
+    return []
+  t, v = tv
+  on = (v == to) if to is not None else (v > 0)
+  change = np.flatnonzero(on[1:] != on[:-1]) + 1
+  hits = change[on[change] == (True if to is not None else up)]
+  return [float(x) for x in t[hits] if a < x <= b]
+
+
+def _where(tv, a, b, cond) -> list[float]:
+  """the times in (a, b] the series' value meets cond"""
+  if tv is None:
+    return []
+  t, v = tv
+  w = (t > a) & (t <= b)
+  return [float(x) for x in t[w][cond(v[w])]]
+
+
+def _first(xs):
+  return xs[0] if xs else None
+
+
+def _last(xs):
+  return xs[-1] if xs else None
 
 
 def find_stops(route, events=None) -> list[dict]:
-  """the route's stops, from carState.standstill: t0 and t1 (when the car moved again, or the route ended) in route
+  """the route's stops, from carState.standstill: t0 and t1 (when the car moved again, or the route ended) in log
   time, the segment and time in it, and what ended it"""
-  need = STOP_EVENTS
-  ev = events if events is not None else _events(route, need)
-  if need[0] not in ev:
+  ev = events if events is not None else _events(route, STOP_EVENTS)
+  if STANDSTILL not in ev:
     return []
-  t, still = ev[need[0]]
+  t, still = ev[STANDSTILL]
   edges = np.diff(np.concatenate([[0], (still > 0).astype(int), [0]]))
   starts, ends = np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)  # ends: the first row moving again
   seg_starts = [seg.start for seg in route.segments]
-
-  def at(e, x, default=np.nan):
-    if e not in ev:
-      return default
-    et, v = ev[e]
-    i = np.searchsorted(et, x, side="right") - 1
-    return v[i] if i >= 0 else default
-
-  def during(e, a, b):
-    if e not in ev:
-      return np.array([])
-    et, v = ev[e]
-    return v[(et >= a) & (et <= b)]
-
   out = []
   for a, b in zip(starts, ends, strict=True):
     t0 = float(t[a])
@@ -170,128 +299,262 @@ def find_stops(route, events=None) -> list[dict]:
     t1 = float(t[b]) if ended else float(t[-1])
     g = int(np.searchsorted(seg_starts, t0, side="right") - 1)
     stop = {"t0": t0, "t1": t1, "segment": route.segments[g].name, "in_segment": t0 - seg_starts[g],
-            "hold": t1 - t0, "long_active": bool(at(need[4], t0, 0) > 0), "ended": ended}
+            "hold": t1 - t0, "long_active": _at(ev.get(LONG_ACTIVE), t0) > 0, "ended": ended}
     if not ended:
       stop["resumed_by"] = "route ended"
-    elif (during(need[2], t1 - GAS_BEFORE_RESUME, t1) > 0).any():
+    elif _edges(ev.get(GAS), t1 - GAS_BEFORE_RESUME, t1) or _at(ev.get(GAS), t1) > 0:
       stop["resumed_by"] = "driver (gas)"
-    elif at(need[4], t1, 0) > 0:
+    elif _at(ev.get(LONG_ACTIVE), t1) > 0:
       stop["resumed_by"] = "openpilot"
     else:
       stop["resumed_by"] = "not engaged"
-    if ended and need[1] in ev:
-      vt, v = ev[need[1]]
-      moving = vt[(vt > t1) & (vt < t1 + 10) & (v > 1.0)]
-      stop["to_1_m_s"] = float(moving[0] - t1) if len(moving) else None
+    moving = _first(_where(ev.get(V_EGO), t1, t1 + 10, lambda v: v > 1.0)) if ended else None
+    stop["to_1_m_s"] = None if moving is None else moving - t1
     flags = []
-    active = during(need[4], t0 - 2, t1 + 5)
-    if len(active) and (np.diff(active) < 0).any():
+    if _edges(ev.get(LONG_ACTIVE), t0 - 2, t1 + 5, up=False):
       flags.append("long control disengaged")
-    if (during(need[3], t0, t1) > 0).any():
+    if _where(ev.get(BRAKE), t0, t1, lambda v: v > 0):
       flags.append("driver braked")
     stop["flags"] = flags
     out.append(stop)
   return out
 
 
-def _can_flags(route, brand, stops):
-  """flags from the car's CAN: its radar silent, or its error status changing, within a stop's window"""
-  for message, src in RADAR.get(brand, []):
-    try:
-      t = route.msg(message, src)["t"]
-    except (KeyError, ValueError):
-      continue
-    gaps = np.flatnonzero(np.diff(t) > SILENT)
-    for st in stops:
-      a, b = st["t0"] - WINDOW, st["t1"] + WINDOW
-      for i in gaps:
-        if t[i + 1] >= a and t[i] <= b:
-          st["flags"].append(f"radar {message} silent {t[i + 1] - t[i]:.1f} s at {t[i] - st['t0']:+.1f} s")
-  if brand in RADAR_ERROR:
-    message, signal, src = RADAR_ERROR[brand]
-    try:
-      tab = route.msg(message, src)
-    except (KeyError, ValueError):
-      return
-    t, v = tab["t"], tab[signal]
-    for st in stops:
-      w = (t >= st["t0"] - WINDOW) & (t <= st["t1"] + WINDOW)
-      x = v[w][~np.isnan(v[w])].astype(int)
-      changes = x[np.concatenate([[True], x[1:] != x[:-1]])].tolist() if len(x) else []  # in order
-      if len(changes) > 1:
-        st["flags"].append(f"{message}.{signal} {' → '.join(str(c) for c in changes)}")
+class Milestone(NamedTuple):
+  t: float
+  what: str
+  who: str
+  bad: bool = False  # late, missing or wrong: marked red
+
+
+def describe(stop: dict, data: Data) -> dict:
+  """the stop's chain: milestones in time order, the go and its wavers, who launched it, the delays, and flags"""
+  g = data.get
+  t0, t1, ended = stop["t0"], stop["t1"], stop["ended"]
+  ms: list[Milestone] = []
+  flags: list[str] = []
+
+  def add(t, what, who, bad=False):
+    if t is not None:
+      ms.append(Milestone(t, what, who, bad))
+    return t
+
+  add(_last(_edges(g(SHOULD_STOP), t0 - 15, t0)), "stop asked", "planner")
+  add(_last(_edges(g(LONG_STATE), t0 - 15, t0, to=2)), "long control stopping", "long control")
+  add(t0, "standstill", "car")
+  end_active = _first(_edges(g(LONG_ACTIVE), t0, t1, up=False))
+  active_until = end_active if end_active is not None else t1
+  # the go: shouldStop falling while standing and long control is on; each return to stop before that ends is a waver
+  go = add(_first(_edges(g(SHOULD_STOP), t0, active_until, up=False)), "go asked", "planner")
+  wavers = _edges(g(SHOULD_STOP), go, active_until) if go is not None else []
+  for w in wavers:
+    add(w, "stop asked again (waver)", "planner", bad=True)
+  add(_first(_where(g(A_TARGET), t0, t1, lambda v: v > 0)), "target accel above 0", "planner")
+  if go is not None:
+    add(_first(sorted(_edges(g(LONG_STATE), go, t1 + 1, to=1) + _edges(g(LONG_STATE), go, t1 + 1, to=3))),
+        "long control leaves stopping", "long control")
+  accel = add(_first(_where(g(ACCEL), t0, t1 + 1, lambda v: v > 0)), "accel command above 0", "long control")
+  gas = add(_first(_edges(g(GAS), t0, t1)), "gas pressed", "driver", bad=True)
+  add(_first(_edges(g(BRAKE), t0, t1)), "brake pressed", "driver")
+  add(end_active, "long control disengaged", "long control", bad=True)
+  dropped = add(_first(_edges(g(CRUISE), t0 - 6, t1 + 3, up=False)), "cruise dropped", "cruise", bad=True)
+  if dropped is not None:
+    add(_first(_edges(g(CRUISE), dropped, t1 + 6)), "cruise back", "cruise")
+  if ended:
+    add(t1, "moving", "car")
+    add(_first(_where(g(V_EGO), t1, t1 + 10, lambda v: v > 1.0)), "1 m/s", "car")
+
+  delays = {}
+  latched = pulse = releasing = None
+  m = BRAND_MILESTONES.get(data.brand)
+  if m:
+    on = add(_last(_edges(g(m["stop_bits"]), t0 - 15, t0 + 2)), "stop bits on", "openpilot")
+    if on is not None:
+      add(_first(_edges(g(m["stop_bits"]), on, t1 + 3, up=False)), "stop bits off", "openpilot")
+    latched = add(_first(_edges(g(m["hold"]), t0, t1, to=m["hold_latched"])), "body latched (HOLDING)", "body")
+    flicker = _edges(g(m["hold"]), t0 - 2, latched if latched is not None else t1, to=m["hold_releasing"])
+    if len(flicker) > 1:
+      flags.append(f"hold state flickered {len(flicker)} times before latching")
+    pulses = _edges(g(m["pulse"]), go if go is not None else t0, t1 + 1)
+    pulse = _first(pulses)
+    if pulse is not None:
+      tt, vv = g(m["pulse"])
+      frames = int(((tt >= pulse) & (tt <= pulse + 1) & (vv > 0)).sum())
+      add(pulse, f"unlatch pulse ({frames} frames)", "openpilot")
+      if len(pulses) > 1:
+        flags.append(f"{len(pulses)} unlatch pulses")
+    if latched is not None:
+      releasing = add(_first(_edges(g(m["hold"]), latched, t1 + 1, to=m["hold_releasing"])), "body releasing", "body")
+      if releasing is not None:
+        add(_first(_edges(g(m["hold"]), releasing, t1 + 2, to=m["hold_idle"])), "body idle", "body")
+      if pulse is None and ended:
+        add(releasing if releasing is not None else t1, "no unlatch pulse sent", "openpilot", bad=True)
+        flags.append("no unlatch pulse")
+    uds = g(m["uds"])
+    silenced = _first(_where(uds, t0 - 15, t1, lambda v: v == 2))
+    if silenced is not None:
+      add(silenced, "radar silenced (UDS 10 02)", "openpilot")
+      released = add(_first(_where(uds, silenced, t1 + 5, lambda v: v == 1)), "radar released (UDS 10 01)",
+                     "openpilot")
+      if released is not None:
+        back = add(_first(_where(g(m["radar"]), released, released + 5, lambda v: v > 0)), "radar back", "radar")
+        if back is None:
+          add(released, "radar not back", "radar", bad=True)
+        again = _first(_where(uds, released, released + SILENCED_AGAIN, lambda v: v == 2))
+        if again is not None:
+          add(again, "radar silenced again", "openpilot", bad=True)
+          flags.append(f"radar silenced again {again - released:.2f} s after its release")
+    err = g(m["radar_error"])
+    if err is not None:
+      tt, vv = err
+      normal = int(np.bincount(vv.astype(int)).argmax())  # the route's usual status
+      w = (tt >= t0 - 6) & (tt <= t1 + 3)
+      x = vv[w].astype(int)
+      first = x[:1] != normal  # already off normal as the window opens: the radar came back with it
+      changed = np.flatnonzero(np.concatenate([first, x[1:] != x[:-1]]))
+      for i in changed:
+        off = bool(x[i] != normal)
+        add(float(tt[w][i]), f"radar error status {x[i]}" if off else "radar error cleared", "radar", bad=off)
+      if len(changed):
+        seq = [normal] + x[changed].tolist()  # from the usual status, whatever the window opened on
+        flags.append(f"radar error status {' → '.join(map(str, seq))}")
+    if g(m["stop_bits"]) is not None and g(m["pulse"]) is not None:
+      tt, vv = g(m["pulse"])
+      ts, vs = g(m["stop_bits"])
+      w = (tt >= t0 - 6) & (tt <= t1 + 3) & (vv > 0)
+      if w.any() and (np.array([_at((ts, vs), x) for x in tt[w]]) > 0).any():
+        flags.append("stop bits and unlatch pulse in the same frame")
+    delays["standstill → body latched"] = None if latched is None else latched - t0
+    delays["go → pulse"] = None if go is None or pulse is None else pulse - go
+    delays["go → body releasing"] = None if go is None or releasing is None else releasing - go
+
+  delays["go → accel > 0"] = None if go is None or accel is None else accel - go
+  delays["go → moving"] = t1 - go if ended and go is not None else None
+  held_until = min(x for x in (go, gas, end_active, t1) if x is not None)  # past it the car may be launched
+  if _where(g(V_EGO), (latched if latched is not None else t0) + 0.5, held_until, lambda v: v > 0.1):
+    flags.append("creep: moving while held")
+  if wavers:
+    flags.append(f"go wavered {len(wavers)} time{'s' * (len(wavers) != 1)}")
+  if gas is not None and ended:
+    flags.append("driver's gas needed")
+  if dropped is not None:
+    flags.append("cruise dropped")
+
+  if not ended:
+    launched = "the route ending"
+  elif gas is not None:
+    launched = "the driver's gas"
+  elif _at(g(LONG_ACTIVE), t1) > 0:
+    launched = "openpilot"
+  else:
+    launched = "the driver (not engaged)"
+  ms.sort(key=lambda x: x.t)
+  return {"milestones": ms, "go": go, "wavers": len(wavers), "launched_by": launched, "gas": gas,
+          "latched": latched, "delays": delays, "flags": flags}
+
+
+def position(data: Data, t: float) -> str:
+  """where t is, as it's quoted: <segment> +s (route s)"""
+  g = max(int(np.searchsorted(data.starts, t, side="right") - 1), 0)
+  return f"{data.names[g]} +{t - data.starts[g]:.2f} s (route {t - data.starts[0]:.2f} s)"
+
+
+def sentence(k: int, stop: dict, card: dict, data: Data) -> str:
+  t0 = stop["t0"]
+  parts = [f"Stop {k}", position(data, t0), f"stood {stop['hold']:.1f} s"]
+  if card["latched"] is not None:
+    parts.append(f"body held from +{card['latched'] - t0:.1f} s")
+  go = card["go"]
+  if go is not None:
+    parts.append(f"go asked by the planner at +{go - t0:.2f} s"
+                 + (f", wavered {card['wavers']} time{'s' * (card['wavers'] != 1)}" if card["wavers"] else ""))
+  elif stop["ended"]:
+    parts.append("the planner never asked to go")
+  launched = f"launched by {card['launched_by']}"
+  if card["launched_by"] == "the driver's gas" and go is not None:
+    launched += f" {card['gas'] - go:.2f} s after the go"
+  elif card["launched_by"] == "openpilot" and go is not None:
+    launched += f", moving {stop['t1'] - go:.2f} s after the go"
+  parts.append(launched)
+  return " · ".join(parts)
+
+
+# ***** the page *****
+
+def _numbers(a) -> list:
+  """floats, NaN as null"""
+  a = np.asarray(a, np.float64)
+  out = np.round(a, 6).tolist()
+  for i in np.flatnonzero(np.isnan(a)).tolist():
+    out[i] = None
+  return out
+
+
+def _hold(t: np.ndarray) -> float | None:
+  """how long a frame's value is drawn held: 5 of the series' mean intervals; past it, a gap"""
+  if len(t) < 2 or t[-1] <= t[0]:
+    return None
+  return 5 * float(t[-1] - t[0]) / (len(t) - 1)
+
+
+def _chart(name: str, anchor_name: str, anchor: float, a: float, b: float, data: Data, card: dict) -> dict:
+  """a chart of the rows from anchor + a to anchor + b, times from the anchor, the milestones in it marked"""
+  groups = []
+  for group in GROUPS:
+    rows = []
+    for r in ROWS + BRAND_ROWS.get(data.brand, []):
+      if r.group != group or data.get(r.source) is None:
+        continue
+      t, v = data.get(r.source)
+      i0 = max(int(np.searchsorted(t, anchor + a, side="right")) - 1, 0)  # the frame held into the window too
+      i1 = int(np.searchsorted(t, anchor + b, side="right"))
+      labels = r.labels or data.labels.get(r.source) or {}
+      rows.append({"label": r.label, "raw": r.source.name, "kind": r.kind, "t": _numbers(t[i0:i1] - anchor),
+                   "v": _numbers(v[i0:i1]), "hold": _hold(t), "labels": {str(k): n for k, n in labels.items()}})
+    if rows:
+      groups.append({"group": group, "rows": rows})
+  marks = [{"n": n, "t": m.t - anchor, "label": m.what, "bad": m.bad} for n, m in enumerate(card["milestones"], 1)
+           if anchor + a <= m.t <= anchor + b]  # numbered as in the card's table
+  return {"name": name, "anchor": anchor_name, "a": a, "b": b, "marks": marks, "groups": groups}
+
+
+def _seconds(x):
+  return "-" if x is None else f"{x:.2f} s"
 
 
 def view(route, title: str | None = None) -> tuple[str, list[dict]]:
-  """the stopgo page of a route, and its stops"""
-  from rlogscan.decode import load_dbc, value_names
-  brand = _brand(route)
-  items = [e for _, _, _, es in OPENPILOT_PANELS for e in es]
-  ev = _events(route, list(dict.fromkeys(items + STOP_EVENTS)))
-  notes = [f"not in this log: {e.name}" for e in items if e not in ev]
-
-  panels: dict[str, Panel] = {}
-  for title_, unit, kind, es in OPENPILOT_PANELS:
-    panels[title_] = Panel(title_, unit, kind, [Series(e.name, "openpilot", *ev[e]) for e in es if e in ev])
-
-  msgs: dict = {}
-
-  def msg(message):
-    if message not in msgs:
-      try:
-        msgs[message] = route.msg(message)
-      except (KeyError, ValueError) as e:
-        msgs[message] = e
-    return msgs[message]
-
-  names: dict = {}
-  for title_, unit, kind, cs in CAN_PANELS.get(brand, []):
-    panel = panels.setdefault(title_, Panel(title_, unit, kind, []))
-    for c in cs:
-      tab = msg(c.message)
-      if isinstance(tab, Exception):
-        notes.append(f"{c.message}: {tab.args[0] if tab.args else tab}")
-        continue
-      if c.signal not in tab:
-        notes.append(f"not in the DBC: {c.message}.{c.signal}")
-        continue
-      labels = None
-      for d in tab.meta.get("dbc", []):  # the value names of the DBC that decoded it
-        source = d["name"] if d["file"].startswith("generated:") else d["file"]
-        if source not in names:
-          names[source] = value_names(source)
-        address = load_dbc(source).name_to_msg[tab.meta["message"]].address
-        labels = labels or names[source].get((address, c.signal))
-      srcs = sorted(set(tab["src"].tolist())) if c.src is None else [c.src]
-      for s in srcs:
-        rows = tab["src"] == s
-        if not rows.any():
-          notes.append(f"no {c.message} on src {s}")
-          continue
-        name = f"{c.message}.{c.signal}" + (f" ({c.unit_note})" if c.unit_note else "")
-        panel.series.append(Series(name, _src_name(s), tab["t"][rows], tab[c.signal][rows] * c.scale, labels))
-  health = []
-  for message, src in HEALTH.get(brand, []):
-    tab = msg(message)
-    if isinstance(tab, Exception) or not (tab["src"] == src).any():
-      continue
-    t = tab["t"][tab["src"] == src]
-    health.append(Series(message, _src_name(src), t, np.ones(len(t))))
-  if health:
-    panels["Frames arriving"] = Panel("Frames arriving", "", LANES, health)
-  if brand not in CAN_PANELS:
-    notes.append(f"no CAN panels for {brand or 'this car'}: openpilot's own fields only")
-
-  stops = find_stops(route, ev)
-  _can_flags(route, brand, stops)
-  rows = []
-  for st in stops:
-    to1 = st.get("to_1_m_s")
-    rows.append({"t0": st["t0"], "t1": st["t1"], "cells": {
-      "segment": st["segment"], "at": f"{st['in_segment']:.1f} s", "hold": f"{st['hold']:.1f} s",
-      "engaged": "yes" if st["long_active"] else "no", "resumed by": st["resumed_by"],
-      "to 1 m/s": "-" if to1 is None else f"{to1:.1f} s", "flags": "; ".join(st["flags"]) or "-"}})
-  starts = [seg.start for seg in route.segments]
-  page = timeline(list(panels.values()), starts, [seg.name for seg in route.segments],
-                  title or f"stop and go: {route.segments[0].name.rsplit('--', 1)[0]}", rows, notes)
-  return page, stops
+  """the stopgo page of a route, and its cards (each stop with its describe())"""
+  from rlogscan.cards import page
+  data = load(route)
+  stops = find_stops(route, data.series)
+  cards, rows = [], []
+  delay_names = ["standstill → body latched", "go → accel > 0", "go → pulse", "go → body releasing", "go → moving"]
+  for k, stop in enumerate(stops, 1):
+    card = describe(stop, data)
+    t0, t1 = stop["t0"], stop["t1"]
+    prev, milestones = None, []
+    for m in card["milestones"]:
+      milestones.append({"t": m.t - t0, "dt": None if prev is None else m.t - prev, "what": m.what, "who": m.who,
+                         "bad": m.bad})
+      prev = m.t
+    if stop["ended"] and stop["hold"] < SHORT_STOP:
+      charts = [_chart("Stop and launch", "standstill", t0, STOP_WINDOW[0], t1 - t0 + LAUNCH_WINDOW[1], data, card)]
+    else:
+      charts = [_chart("Stop", "standstill", t0, *STOP_WINDOW, data, card)]
+      launch = next(((t, n) for t, n in ((card["go"], "the go"), (card["gas"], "the gas"), (t1, "moving"))
+                     if t is not None), None)
+      if stop["ended"] and launch is not None:
+        charts.append(_chart("Launch", launch[1], launch[0], *LAUNCH_WINDOW, data, card))
+    cards.append({"sentence": sentence(k, stop, card, data), "position": position(data, t0), "flags": card["flags"],
+                  "milestones": milestones, "charts": charts, "stop": stop, "describe": card})
+    delays = card["delays"]
+    cells = [position(data, t0).split(" (")[0], f"{stop['hold']:.1f} s", card["launched_by"],
+             str(card["wavers"]), *[_seconds(delays.get(d)) for d in delay_names], "; ".join(card["flags"]) or "-"]
+    pulse_missing = "no unlatch pulse" in card["flags"]
+    bad = [False, False, card["launched_by"] != "openpilot", card["wavers"] > 0,
+           False, False, pulse_missing, False, False, bool(card["flags"])]
+    rows.append({"cells": cells, "bad": bad})
+  summary = {"columns": ["stop", "stood", "launched by", "wavers", *delay_names, "flags"], "rows": rows}
+  name = data.names[0].rsplit("--", 1)[0] if data.names else ""
+  page_cards = [{k: v for k, v in c.items() if k not in ("stop", "describe")} for c in cards]
+  return page(title or f"stop and go: {name}", summary, page_cards, data.notes), cards
