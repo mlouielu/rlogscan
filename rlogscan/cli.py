@@ -8,6 +8,7 @@
   rlogscan check   TARGET --msg CRZ_CTRL --src 0 --with CAM_LANEINFO@2:LAS_FAULT --max-age 0.6 --where "LAS_FAULT == 1"
   rlogscan compare TARGET --msg 0x361 --dbc mazda_2017 --dbc mazda_radar
   rlogscan plot    TARGET --msg CRZ_CTRL@0:CRZ_ACTIVE --msg ENGINE_DATA:SPEED --event carState:vEgo --out t.html
+  rlogscan stopgo  ROUTE --out stops.html        every stop, what ended it, and the plan, command and car on one axis
 
 TARGET is a route (<dir>/<route> for <route>--<n>/rlog.zst, a CCS route directory, or one rlog) or
 ccs:PLATFORM[,PLATFORM], downloaded into --root (or RLOGSCAN_CCS), all of it, --n of it (--seed to sample), or the
@@ -426,6 +427,25 @@ def plot(target, root, n, seed, segments, download, src, dbc_specs, msgs, events
     f.write(page)
   series = [s for p in panels for s in p.series]
   click.echo(f"{out}: {len(series)} series in {len(panels)} panels, {sum(len(s.t) for s in series)} points", err=True)
+
+
+@main.command()
+@target_options
+@click.option("--title", help="the page's title, else the route")
+@click.option("--out", required=True, type=click.Path(dir_okay=False), help="the HTML file to write")
+@friendly
+def stopgo(target, root, n, seed, segments, download, src, dbc_specs, title, out):
+  """a route's stops and resumes: each stop listed with what ended it and what went wrong around it, and
+  openpilot's plan, command and state against the car's own on one time axis (HTML)"""
+  from rlogscan.stopgo import view
+  if src is not None or dbc_specs and parse_dbc(dbc_specs)[1]:
+    raise click.UsageError("--src and a --dbc name are for queries of one message, not stopgo")
+  overrides, _ = parse_dbc(dbc_specs)
+  r = _one_route(open_target(target, root, n, seed, segments, overrides, download), overrides)
+  page, stops = view(r, title)
+  with open(out, "w") as f:
+    f.write(page)
+  click.echo(f"{out}: {len(stops)} stops", err=True)
 
 
 def _one_route(t, overrides):

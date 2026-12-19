@@ -154,6 +154,24 @@ def test_plot_overlays_each_signals_srcs(route_dir, tmp_path):
   assert "give --msg or --event" in run("plot", route_dir, "--out", out, code=2).output
 
 
+def test_stopgo_shows_the_cars_can_with_value_names(route_dir, tmp_path):
+  """CCS logs carry no carState: the CAN panels and the health strip, the openpilot fields noted as missing"""
+  out = tmp_path / "stopgo.html"
+  result = run("stopgo", ccs.local_path(MAZDA), "--out", out)
+  data = plotted(out)
+  panels = {p["title"]: p for p in data["panels"]}
+  assert "0 stops" in result.stderr and data["stops"] == []
+  assert {"Speed", "Acceleration", "Car state (CAN)", "Frames arriving"} <= set(panels)
+  hold = next(s for s in panels["Car state (CAN)"]["series"] if s["name"] == "EPB.HOLD_STATE")
+  assert hold["labels"] == {"1": "INIT", "2": "IDLE", "3": "HOLDING", "5": "RELEASING"}
+  speed = next(s for s in panels["Speed"]["series"] if s["name"].startswith("ENGINE_DATA.SPEED"))
+  kmh = Route([ccs.local_path(MAZDA)]).msg("ENGINE_DATA", src=0)["SPEED"]
+  np.testing.assert_allclose(speed["v"], kmh / 3.6, atol=1e-5)  # in m/s, as the panel's other series
+  assert "not in this log: carState.vEgo" in data["notes"]
+  assert "are for queries of one message" in run("stopgo", ccs.local_path(MAZDA), "--src", 0, "--out", out,
+                                                code=2).output
+
+
 def test_ccs_segments_come_out_in_segment_order():
   """9 before 10, not after it as by name"""
   nine, ten = (f"4c29401091968353/0000007c--1515ec048b/{n}" for n in (9, 10))
