@@ -9,7 +9,8 @@
 
 TARGET is a route (<dir>/<route> for <route>--<n>/rlog.zst, a CCS route directory, or one rlog) or
 ccs:PLATFORM[,PLATFORM], downloaded into --root (or RLOGSCAN_CCS), all of it, --n of it (--seed to sample), or the
---segment names given. --msg is a name or an address (0x361). --dbc role=path or bus=name overrides DBCs
+--segment names given; the segments missing from --root are downloaded first, and said so on stderr, unless
+--no-download reads only those there. --msg is a name or an address (0x361). --dbc role=path or bus=name overrides DBCs
 (repeatable; a bus's names in order); a bare --dbc name picks one of the selected DBCs, as compare's two do.
 
 dump, runs and a route's compare write CSV (--out, else stdout), segments by name, a CCS target's segment by
@@ -105,16 +106,20 @@ def parse_path(s: str | None) -> list:
   return steps
 
 
-def open_target(target, root, n, seed, segments, dbc):
+def open_target(target, root, n, seed, segments, dbc, download=True):
   if target.startswith("ccs:"):
     from rlogscan.carsegments import CarSegments
     cs = CarSegments(target[4:].split(","), root=root, n=n, seed=seed, dbc=dbc, segments=list(segments) or None)
-    if failed := cs.download():
-      for name, error in failed.items():
+    missing = len(cs) - len(cs.present())
+    if missing and not download:
+      click.echo(f"{missing} of {len(cs)} segments not in {cs.root}: reading the {len(cs) - missing} there", err=True)
+    elif missing:
+      click.echo(f"downloading {missing} of {len(cs)} segments into {cs.root}", err=True)
+      for name, error in cs.download().items():
         click.echo(f"{name}: {error}", err=True)
     return cs
-  if n is not None or seed is not None or segments:
-    raise click.UsageError("--n, --seed and --segment are for ccs: targets")
+  if n is not None or seed is not None or segments or not download:
+    raise click.UsageError("--n, --seed, --segment and --no-download are for ccs: targets")
   from rlogscan.route import Route
   return Route(target, dbc)
 
@@ -161,6 +166,8 @@ def target_options(f):
     click.option("--n", type=int, help="ccs: only this many segments (the first, or a sample with --seed)"),
     click.option("--seed", type=int, help="ccs: sample --n segments with this seed"),
     click.option("--segment", "segments", multiple=True, help="ccs: only these segments (dongle/route/segment)"),
+    click.option("--download/--no-download", default=True,
+                 help="ccs: fetch the segments missing from --root first (default), or read only those there"),
     click.option("--src", type=int, help="only this src (bus; 128 + bus sent by openpilot, 192 + bus rejected)"),
     click.option("--dbc", "dbc_specs", multiple=True, help="role=path or bus=name to override; a name to pick"),
   ]):
@@ -231,11 +238,11 @@ def _own(tab) -> list[str]:
 @click.option("--where", help='keep the rows where this holds, e.g. "(SPEED > 5) & (ACC_ACTIVE == 0)"')
 @click.option("--out", type=click.Path(dir_okay=False), help="the CSV file, else stdout")
 @friendly
-def dump(target, root, n, seed, segments, src, dbc_specs, msg, event, fields, path, where, out):
+def dump(target, root, n, seed, segments, download, src, dbc_specs, msg, event, fields, path, where, out):
   """the rows of a message or an event, as CSV"""
   overrides, picks = parse_dbc(dbc_specs)
   query, signals = _query(msg, event, fields, path, src, _one_pick(picks), picks_columns=True)
-  tabs = tables(open_target(target, root, n, seed, segments, overrides), query)
+  tabs = tables(open_target(target, root, n, seed, segments, overrides, download), query)
   if where:
     tabs = [tab.where(where) for tab in tabs]
   columns = None
@@ -257,11 +264,12 @@ def dump(target, root, n, seed, segments, src, dbc_specs, msg, event, fields, pa
 @click.option("--where", required=True, help='the condition, e.g. "STOPPING == 1"')
 @click.option("--out", type=click.Path(dir_okay=False), help="the CSV file, else stdout")
 @friendly
-def runs(target, root, n, seed, segments, src, dbc_specs, msg, event, fields, path, where, out):
+def runs(target, root, n, seed, segments, download, src, dbc_specs, msg, event, fields, path, where, out):
   """the stretches of consecutive rows where a condition holds, as CSV"""
   overrides, picks = parse_dbc(dbc_specs)
   query, _ = _query(msg, event, fields, path, src, _one_pick(picks), picks_columns=False)
-  tabs = [tab.where(where).runs() for tab in tables(open_target(target, root, n, seed, segments, overrides), query)]
+  t = open_target(target, root, n, seed, segments, overrides, download)
+  tabs = [tab.where(where).runs() for tab in tables(t, query)]
   with _output(out) as f:
     write_csv(tabs, f)
 
@@ -270,10 +278,10 @@ def runs(target, root, n, seed, segments, src, dbc_specs, msg, event, fields, pa
 @target_options
 @click.option("--msg", required=True, help="a CAN message, by name or address")
 @friendly
-def check(target, root, n, seed, segments, src, dbc_specs, msg):
+def check(target, root, n, seed, segments, download, src, dbc_specs, msg):
   """a message's frames, checksums, counters and signal values over every segment, as Markdown"""
   overrides, picks = parse_dbc(dbc_specs)
-  t = open_target(target, root, n, seed, segments, overrides)
+  t = open_target(target, root, n, seed, segments, overrides, download)
   click.echo(_check(t, parse_message(msg), src, _one_pick(picks)).markdown())
 
 
@@ -296,13 +304,13 @@ def _check(t, message, src, pick):
 @click.option("--msg", required=True, help="a CAN message, by name or address")
 @click.option("--out", type=click.Path(dir_okay=False), help="a route's CSV file, else stdout")
 @friendly
-def compare(target, root, n, seed, segments, src, dbc_specs, msg, out):
+def compare(target, root, n, seed, segments, download, src, dbc_specs, msg, out):
   """one message through two DBCs: a route's frames side by side (CSV), or a CCS check through each (Markdown)"""
   from rlogscan.carsegments import CarSegments
   overrides, picks = parse_dbc(dbc_specs)
   if len(picks) != 2:
     raise click.BadParameter("name the two DBCs to compare: --dbc A --dbc B", param_hint="--dbc")
-  t = open_target(target, root, n, seed, segments, overrides)
+  t = open_target(target, root, n, seed, segments, overrides, download)
   message = parse_message(msg)
   if isinstance(t, CarSegments):
     for pick in picks:

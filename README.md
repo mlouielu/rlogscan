@@ -39,6 +39,7 @@ rlogscan check $R --msg CRZ_INFO --src 0                               # Markdow
 
 export RLOGSCAN_CCS=/data/ccs                                          # or --root: where CCS segments go
 rlogscan check   ccs:MAZDA_CX5_2022 --msg CRZ_INFO --src 0             # every segment; --n 200 --seed 0 to sample
+rlogscan check   ccs:MAZDA_CX5_2022 --msg CRZ_INFO --no-download          # only the segments already there
 rlogscan check   ccs:MAZDA_CX5_2022,MAZDA_CX9_2021 --msg CRZ_CTRL --segment <dongle/route/seg>
 rlogscan compare ccs:MAZDA_CX5_2022 --msg 0x361 --src 0 --dbc mazda_2017 --dbc mazda_radar
 rlogscan compare $R --msg 0x361 --src 0 --dbc mazda_2017 --dbc mazda_radar   # the frames side by side, CSV
