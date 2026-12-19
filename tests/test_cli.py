@@ -121,30 +121,32 @@ def test_with_joins_another_messages_latest_values():
 
 def plotted(path) -> dict:
   page = path.read_text()
-  return json.loads(page[page.index("const DATA = ") + 13:page.index(";\nconst tracks")])
+  return json.loads(page[page.index("const DATA = ") + 13:page.index(";\nconst panels")])
 
 
-def test_plot_writes_each_signals_frames(route_dir, tmp_path):
+def test_plot_overlays_each_signals_srcs(route_dir, tmp_path):
   out = tmp_path / "timeline.html"
   result = run("plot", route_dir, "--msg", "STEER_TORQUE_SENSOR@0:STEER_TORQUE_DRIVER",
-               "--msg", "STEERING_LKA:STEER_REQUEST", "--out", out)
+               "--msg", "STEERING_LKA:STEER_REQUEST,STEER_TORQUE_CMD", "--out", out)
   data = plotted(out)
   r = Route(route_dir)
   tab, lka = r.msg("STEER_TORQUE_SENSOR", src=0), r.msg("STEERING_LKA")
   start = tab.meta["segment_starts"][0]
-  assert [(tr["name"], tr["where"]) for tr in data["tracks"]] == [
-    ("STEER_TORQUE_SENSOR.STEER_TORQUE_DRIVER", "src 0: received on bus 0"),
-    ("STEERING_LKA.STEER_REQUEST", "src 2: received on bus 2"),
-    ("STEERING_LKA.STEER_REQUEST", "src 128: sent by openpilot on bus 0")]  # a track per src
-  np.testing.assert_allclose(data["tracks"][0]["t"], tab["t"] - start, atol=1e-4)
-  np.testing.assert_array_equal(data["tracks"][0]["v"], tab["STEER_TORQUE_DRIVER"])
-  assert len(data["tracks"][2]["t"]) == (lka["src"] == 128).sum()
+  # a panel per signal, a series per src in it; a 0/1 signal in lanes
+  assert [(p["title"], p["kind"], [s["where"] for s in p["series"]]) for p in data["panels"]] == [
+    ("STEER_TORQUE_SENSOR.STEER_TORQUE_DRIVER", "lines", ["src 0: received on bus 0"]),
+    ("STEERING_LKA.STEER_REQUEST", "lanes", ["src 2: received on bus 2", "src 128: sent by openpilot on bus 0"]),
+    ("STEERING_LKA.STEER_TORQUE_CMD", "lines", ["src 2: received on bus 2", "src 128: sent by openpilot on bus 0"])]
+  first = data["panels"][0]["series"][0]
+  np.testing.assert_allclose(first["t"], tab["t"] - start, atol=1e-4)
+  np.testing.assert_array_equal(first["v"], tab["STEER_TORQUE_DRIVER"])
+  assert len(data["panels"][2]["series"][1]["t"]) == (lka["src"] == 128).sum()
   t = tab["t"]  # a value is drawn held for 5 mean intervals at most: past that, a gap
-  assert data["tracks"][0]["hold"] == pytest.approx(5 * (t[-1] - t[0]) / (len(t) - 1))
+  assert first["hold"] == pytest.approx(5 * (t[-1] - t[0]) / (len(t) - 1))
   assert [s["name"] for s in data["segments"]] == SEGMENTS and data["segments"][0]["t"] == 0
-  assert "3 tracks" in result.stderr and "<script src" not in out.read_text()  # nothing loaded from outside
+  assert "5 series in 3 panels" in result.stderr and "<script src" not in out.read_text()  # nothing from outside
   run("plot", route_dir, "--event", "carState:vEgo", "--out", out)
-  assert plotted(out)["tracks"][0]["name"] == "carState.vEgo"
+  assert plotted(out)["panels"][0]["title"] == "carState.vEgo"
   two_routes = ["--segment", SEGMENTS[0], "--segment", MAZDA]
   assert "plot one route" in run("plot", "ccs:TOYOTA_RAV4_TSS2,MAZDA_CX5_2022", *two_routes, "--msg", "X", "--out", out,
                                  code=2).output
