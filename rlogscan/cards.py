@@ -11,8 +11,9 @@ frame, named).
 
 On a chart the cursor reads every row (the last frame at or before it, its time beside the value); a click locks
 that time for the card's charts (offset is each chart's anchor from the standstill), so it stays while scrolling,
-and a click on the locked line or Esc unlocks it; a drag measures the time between two points; j and k go to the
-next and previous card. Nothing is loaded from outside the page.
+and a click on the locked line or Esc unlocks it; a drag measures the time between two points; the wheel zooms
+within the chart's window (zoomed in, every frame is marked), shift + wheel pans, a double click resets; j and k go
+to the next and previous card. Nothing is loaded from outside the page.
 """
 import html as _html
 import json
@@ -102,8 +103,8 @@ canvas { flex: 1; min-width: 0; display: block; cursor: crosshair; }
 <h1>__TITLE__</h1>
 <div class="hint">A card per stop: its sentence, the milestones (time from standstill), and the stop and the launch
 charted from their moment. On a chart, hover reads every row (the frame read, and its time); click locks that time
-on the card's charts (click the line again or Esc to unlock); drag measures between two points. j / k: next /
-previous stop. Red: late, missing, or wrong.</div>
+on the card's charts (click the line again or Esc to unlock); drag measures between two points; wheel zooms,
+shift + wheel pans, double click resets. j / k: next / previous stop. Red: late, missing, or wrong.</div>
 <div class="box summary" id="summary"></div>
 <div id="cards"></div>
 <div id="notes"></div>
@@ -252,6 +253,28 @@ function buildChart(ch, state) {
     draw(ch);
   });
   ch.canvas.addEventListener("mouseleave", () => { ch.hover = null; draw(ch); });
+  // the wheel zooms around the pointer, shift + wheel (or a sideways swipe) pans, a double click resets; all within
+  // the chart's own window, the only data the card carries
+  ch.a0 = ch.a; ch.b0 = ch.b;
+  ch.canvas.addEventListener("wheel", e => {
+    e.preventDefault();
+    const span = ch.b - ch.a, full = ch.b0 - ch.a0, x = timeAt(e);
+    let a, b;
+    if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+      const d = (e.shiftKey ? e.deltaY || e.deltaX : e.deltaX) / ch.canvas.getBoundingClientRect().width * span;
+      a = ch.a + d; b = ch.b + d;
+    } else {
+      const k = Math.exp(e.deltaY * 0.002);
+      a = x - (x - ch.a) * k; b = x + (ch.b - x) * k;
+    }
+    if (b - a >= full) { a = ch.a0; b = ch.b0; }
+    if (b - a < 0.02) return;  // 20 ms across: as far in as frames are apart
+    if (a < ch.a0) { b += ch.a0 - a; a = ch.a0; }
+    if (b > ch.b0) { a -= b - ch.b0; b = ch.b0; }
+    ch.a = a; ch.b = b; ch.hover = timeAt(e);
+    draw(ch);
+  }, { passive: false });
+  ch.canvas.addEventListener("dblclick", () => { ch.a = ch.a0; ch.b = ch.b0; draw(ch); });
   ch.canvas.addEventListener("mousedown", e => { ch.down = { x: e.clientX, t: timeAt(e) }; });
   window.addEventListener("mouseup", () => {
     if (!ch.down) return;
@@ -321,7 +344,8 @@ function draw(ch) {
     if (level < 0) level = ends.indexOf(Math.min(...ends));
     ends[level] = px + tw / 2;
     g.fillStyle = m.bad ? css("--bad") : css("--ink-2"); g.textBaseline = "alphabetic";
-    g.font = "600 11px system-ui, sans-serif"; g.fillText(text, px - tw / 2, 11 + level * 12);
+    g.font = "600 11px system-ui, sans-serif";
+    g.fillText(text, Math.max(0, Math.min(px - tw / 2, w - tw)), 11 + level * 12);  // whole, at the edges too
     g.font = "11px system-ui, sans-serif";
   }
   // measurement
@@ -364,7 +388,7 @@ function draw(ch) {
     ? (lockedHere ? "locked at " : "locked outside this chart, at ") + signed(locked)
       + (ch.hover !== null ? " · pointer " + signed(ch.hover) + " (" + ((ch.hover - locked) >= 0 ? "+" : "")
          + ((ch.hover - locked) * 1000).toFixed(0) + " ms)" : "") + " · click the line or Esc to unlock"
-    : ch.cursor === null ? "hover to read every row · click to lock the time · drag to measure"
+    : ch.cursor === null ? "hover to read every row · click to lock the time · drag to measure · wheel to zoom"
     : "at " + signed(ch.cursor) + " · click to lock";
   if (ch.cursor !== null) {  // a milestone line within 4 px: name it
     const near = ch.marks.filter(m => Math.abs(xOf(m.t) - xOf(ch.cursor)) <= 4);
@@ -419,6 +443,7 @@ function drawRow(g, r, w, xOf) {
         g.fillStyle = css("--ink"); g.fillText(text, Math.max(xa, 0) + 3, r.y + r.h / 2 - 1);
       }
     }
+    frameMarks(g, r, w, xOf);
     return;
   }
   g.strokeStyle = css("--line"); g.lineWidth = 1.5; g.beginPath();
@@ -430,8 +455,26 @@ function drawRow(g, r, w, xOf) {
     if (gapAfter) open = false;
   }
   g.stroke();
+  frameMarks(g, r, w, xOf);
   g.fillStyle = css("--muted"); g.textBaseline = "top";
   g.fillText(fmt(r.range[1]), 2, r.y + 1);
+}
+
+function frameMarks(g, r, w, xOf) {  // zoomed in past 6 px a frame: each frame a dot on a line, a tick on a lane
+  const xs = [];
+  for (let i = 0; i < r.t.length; i++) {
+    const x = xOf(r.t[i]);
+    if (x >= 0 && x <= w && r.v[i] !== null) xs.push([x, i]);
+  }
+  if (!xs.length || xs.length * 6 > w) return;
+  g.fillStyle = css("--line"); g.strokeStyle = css("--muted"); g.lineWidth = 1;
+  for (const [x, i] of xs) {
+    if (r.kind === "line") { g.beginPath(); g.arc(x, lineY(r, r.v[i]), 2, 0, 2 * Math.PI); g.fill(); }
+    else {
+      const px = Math.round(x) + 0.5;
+      g.beginPath(); g.moveTo(px, r.y + r.h - 5); g.lineTo(px, r.y + r.h - 1); g.stroke();
+    }
+  }
 }
 
 function drawAll() { for (const ch of charts) draw(ch); }
