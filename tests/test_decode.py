@@ -139,6 +139,31 @@ def test_signal_past_its_message_warns_once(tmp_path):
   assert layout_problems(dbc) == ["SHORT.OVER reaches byte 2 of the 2-byte message"]
 
 
+LAYOUT = 'BO_ 100 SHORT: 2 XXX\n SG_ OVER : 15|16@0+ (1,0) [0|65535] "" XXX\n'
+
+
+def test_a_text_warns_once_however_many_threads_or_names_load_it(tmp_path):
+  from concurrent.futures import ThreadPoolExecutor
+  paths = [tmp_path / f"layout_copy_{i}.dbc" for i in range(8)]
+  for p in paths:
+    p.write_text(LAYOUT + "\n")  # one text, not the other tests'
+  with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always")
+    with ThreadPoolExecutor(8) as pool:
+      list(pool.map(load_dbc, paths))
+  assert [w.category for w in caught] == [DBCLayoutWarning]
+
+
+def test_rlogscan_quiet_silences_the_layout_warning(tmp_path, monkeypatch):
+  monkeypatch.setenv("RLOGSCAN_QUIET", "1")
+  path = tmp_path / "layout_quiet.dbc"
+  path.write_text(LAYOUT + "\n\n")
+  with warnings.catch_warnings():
+    warnings.simplefilter("error")
+    dbc = load_dbc(path)
+  assert layout_problems(dbc)
+
+
 def test_an_edited_dbc_is_parsed_again(tmp_path):
   path = tmp_path / "edited.dbc"
   path.write_text('BO_ 100 MSG: 8 XXX\n SG_ SIG : 7|8@0+ (1,0) [0|255] "" XXX\n')

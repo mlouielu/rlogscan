@@ -13,10 +13,13 @@ the 8 bytes the reader keeps. A signal reaching past byte 8 is NaN in frames lon
 same reason; in shorter ones the missing bytes read as zeros, as in opendbc.
 
 load_dbc parses a DBC again whenever its text changes, so an edit is never served stale, and warns
-(DBCLayoutWarning) once per text with signals running past their message's declared size, which opendbc accepts
-silently and reads as zeros: likely DBC bugs (layout_problems lists them).
+(DBCLayoutWarning) with signals running past their message's declared size, which opendbc accepts silently and reads
+as zeros: likely DBC bugs (layout_problems lists them). The warning comes once per text a process loads, however many
+threads load it; RLOGSCAN_QUIET=1 (the CLI's --quiet), or a warnings filter on DBCLayoutWarning, silences it.
 """
 import hashlib
+import os
+import threading
 import warnings
 from pathlib import Path
 
@@ -76,17 +79,21 @@ def parse_dbc(name_or_path):
   """load_dbc's DBC, and the sha256 of the very text it was parsed from"""
   name, _, text = dbc_text(name_or_path)
   key = (name, hashlib.sha256(text).hexdigest())
-  if (dbc := _parsed.get(key)) is None:
-    cls = _dbc_module().DBC.__wrapped__  # the class under opendbc's by-name cache
-    dbc = cls.__new__(cls)
-    dbc._parse_content(name, text.decode())
-    _parsed[key] = dbc
-    if problems := layout_problems(dbc):
-      warnings.warn(f"DBC {dbc.name}: {'; '.join(problems)}", DBCLayoutWarning, stacklevel=3)
+  with _lock:  # threads loading the same DBC at once parse it, and warn, once
+    if (dbc := _parsed.get(key)) is None:
+      cls = _dbc_module().DBC.__wrapped__  # the class under opendbc's by-name cache
+      dbc = cls.__new__(cls)
+      dbc._parse_content(name, text.decode())
+      _parsed[key] = dbc
+      if key[1] not in _warned and not os.environ.get("RLOGSCAN_QUIET") and (problems := layout_problems(dbc)):
+        _warned.add(key[1])
+        warnings.warn(f"DBC {dbc.name}: {'; '.join(problems)}", DBCLayoutWarning, stacklevel=3)
   return dbc, key[1]
 
 
 _parsed: dict[tuple[str, str], object] = {}
+_warned: set[str] = set()  # the texts warned of, by sha256: the same text under another name isn't warned of again
+_lock = threading.Lock()
 
 
 def find_message(dbc, message: str | int):

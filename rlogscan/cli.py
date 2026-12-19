@@ -19,6 +19,7 @@ segment; check and a CCS compare write Markdown. A segment that fails is reporte
 import contextlib
 import csv
 import functools
+import os
 import sys
 import warnings
 
@@ -32,9 +33,12 @@ META_COLUMNS = ("segment", "_row")
 
 @click.group()
 @click.version_option(__version__, prog_name="rlogscan")
-def main():
+@click.option("-q", "--quiet", is_flag=True, help="no warnings of DBC layout problems (as RLOGSCAN_QUIET=1)")
+def main(quiet):
   """openpilot rlogs at scale"""
   warnings.showwarning = _warning
+  if quiet:
+    os.environ["RLOGSCAN_QUIET"] = "1"
 
 
 def _warning(message, category, filename, lineno, file=None, line=None):
