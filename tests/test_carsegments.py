@@ -62,6 +62,16 @@ def test_check_agrees_with_route(rav4):
     values = np.unique(v)
     assert chk.signals["values"][i] == (values.tolist() if len(values) <= MAX_VALUES else None), name
   assert [d["name"] for d in chk.meta["dbc"]] == ["toyota_nodsu_pt_generated"] and chk.meta["segments"] == SEGMENTS
+  rates, gaps = [], []
+  for g in range(3):
+    t = tab["t"][tab["segment"] == g]
+    rates.append((len(t) - 1) / (t[-1] - t[0]))
+    gaps.append(np.diff(t).max())
+  assert chk.summary["rate"].keys() == {0} and chk.summary["rate"][0]["hz"] == np.median(rates)
+  assert 49 < chk.summary["rate"][0]["hz"] < 51  # STEER_TORQUE_SENSOR is a 50 Hz message
+  assert chk.summary["rate"][0]["max_gap"] == max(gaps) and chk.summary["rate"][0]["max_gap_in"] == SEGMENTS[
+    int(np.argmax(gaps))]
+  np.testing.assert_array_equal(chk.per_segment["max_gap"], gaps)
   md = chk.markdown()
   assert md.startswith("**STEER_TORQUE_SENSOR** on TOYOTA_RAV4_TSS2: 3 of 3 segments")
   assert "| STEER_TORQUE_DRIVER |" in md
