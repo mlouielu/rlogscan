@@ -1,0 +1,53 @@
+# Working on rlogscan
+
+For *using* rlogscan, see `skills/rlogscan/SKILL.md` and the README. This file is for changing it.
+
+## Layout
+
+- `csrc/rlog_capnp.cc`: the Cap'n Proto reader, with cereal's schema compiled in, behind a ctypes C ABI.
+  - `rlog_abi()` must match `ABI` in `rlogscan/reader.py`. Bump both together when the ABI changes.
+  - `build.py` compiles it into `rlogscan/_rlog_capnp.so`, along with a hash of the cereal it was built from.
+- `rlogscan/reader.py`: `Log` (span, get, text, can), and `Frames`.
+- `rlogscan/decode.py`: DBC loading, cached by the sha256 of the text, and numpy decoding with opendbc's bit
+  semantics. Also the checksum and counter checks.
+- `rlogscan/dbcs.py`: which DBCs decode which bus, from carParams through the car port's own CAN parsers, or from
+  overrides.
+- `rlogscan/route.py`: `Segment` and `Route` (`msg`, `event`). `table.py`: `Table` (`where`, `runs`, `asof`).
+- `rlogscan/ccs.py`, `carsegments.py`: commaCarSegments download via huggingface_hub, `CarSegments`, `map`, `check`.
+- `rlogscan/cli.py`: the click CLI. Each command is a thin layer over the Python API.
+
+## Build and test
+
+```sh
+$OPENPILOT_ROOT/.venv/bin/python build.py        # the reader; rerun after cereal changes
+uv sync --group test
+RLOGSCAN_CCS=<dir> .venv/bin/python -m pytest     # downloads the CCS segments the tests use, once
+$OPENPILOT_ROOT/.venv/bin/ruff check .            # indent 2, line length 120
+```
+
+## Rules
+
+- **Tests use public commaCarSegments segments only,** never anyone's own drives. Pick fixtures from the CCS
+  index. Compare against openpilot's LogReader and opendbc's CANParser wherever a reference exists.
+- **Comments stand on their own:** no references to prototypes or scratch work outside the repo. Match the
+  surrounding style: docstrings say what a function gives, in prose, and the module docstrings open with usage.
+- **No default download paths:** CCS goes only where `root=` or `RLOGSCAN_CCS` says. Nothing goes under
+  `~/.cache`.
+- **No option is silently ignored:** an option that doesn't apply to a query is a usage error. Errors the user
+  can fix are one line (`friendly` in cli.py), never a traceback.
+- **Dependencies:** runtime ones go in `[project]`, test-only ones in the `test` dependency group. `uv.lock` is
+  committed.
+- **Git flow, done by hand:**
+  - Branches are `main`, `develop` and `feature/<name>` off develop.
+  - Merge with `git merge --no-ff`, then delete the feature branch.
+  - Commits are atomic. Messages are wrapped at 72 columns and say why, not only what.
+- **License:** BSD-3-Clause-Clear.
+- **DESIGN.md** is local and git-ignored. Don't commit it.
+
+## Sandbox (nono)
+
+- Heredocs may fail: write files with an editor, and commit with `git commit -F <file>`.
+- Set `TMPDIR` and `UV_CACHE_DIR` to writable directories.
+- Process pools need `/dev/shm`, which the sandbox denies. Parallel work uses threads; the reader and zstd release
+  the GIL.
+- In a double-quoted shell command, backticks run.
