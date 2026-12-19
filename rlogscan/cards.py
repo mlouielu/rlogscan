@@ -35,21 +35,21 @@ _PAGE = """<!doctype html>
   color-scheme: light;
   --page: #f9f9f7; --surface: #fcfcfb; --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781; --grid: #e1e0d9;
   --axis: #c3c2b7; --border: rgba(11,11,11,0.10); --bad: #d03b3b; --mark: #52514e; --fill: #2a78d6;
-  --line: #2a78d6; --measure: #eb6834;
+  --line: #2a78d6; --measure: #eb6834; --band: #f0efea; --divider: #c3c2b7;
 }
 @media (prefers-color-scheme: dark) {
   :root:where(:not([data-theme="light"])) {
     color-scheme: dark;
     --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781; --grid: #2c2c2a;
     --axis: #383835; --border: rgba(255,255,255,0.10); --mark: #c3c2b7; --fill: #3987e5; --line: #3987e5;
-    --measure: #d95926;
+    --measure: #d95926; --band: #232321; --divider: #45443f;
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
   --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781; --grid: #2c2c2a;
   --axis: #383835; --border: rgba(255,255,255,0.10); --mark: #c3c2b7; --fill: #3987e5; --line: #3987e5;
-  --measure: #d95926;
+  --measure: #d95926; --band: #232321; --divider: #45443f;
 }
 * { box-sizing: border-box; }
 body { margin: 0; padding: 16px; background: var(--page); color: var(--ink);
@@ -90,6 +90,8 @@ tr.badrow td.what { color: var(--bad); font-weight: 600; }
 .labels div { display: flex; gap: 6px; white-space: nowrap; overflow: hidden; padding-right: 6px; }
 .labels .group { font-weight: 600; color: var(--ink-2); font-size: 11px; text-transform: uppercase;
                  letter-spacing: 0.04em; align-items: flex-end; }
+.labels .grp { display: block; padding: 0 0 0 6px; box-shadow: inset 0 1px 0 var(--divider); }  /* inset: no height */
+.labels .grp.alt { background: var(--band); }
 .labels .value { margin-left: auto; font-weight: 600; font-variant-numeric: tabular-nums; }
 .labels .at { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; min-width: 6.5ch;
               text-align: right; }
@@ -205,9 +207,12 @@ function buildChart(ch, state) {
   labels.appendChild(Object.assign(el("div"), { style: "height:" + MARKS_H + "px" }));
   let y = MARKS_H;
   ch.layout = [];
-  for (const g of ch.groups) {
-    const gh = el("div", "group", g.group); gh.style.height = GROUP_H + "px"; labels.appendChild(gh);
-    ch.layout.push({ group: g.group, y, h: GROUP_H });
+  ch.groups.forEach((g, k) => {  // each group its own block, every other one banded, a divider on top of each
+    const block = el("div", "grp" + (k % 2 ? " alt" : ""));
+    const gh = el("div", "group", g.group); gh.style.height = GROUP_H + "px"; block.appendChild(gh);
+    labels.appendChild(block);
+    const L = { group: g.group, y, k };
+    ch.layout.push(L);
     y += GROUP_H;
     for (const r of g.rows) {
       if (r.hold === null) r.hold = Infinity;
@@ -216,7 +221,7 @@ function buildChart(ch, state) {
       line.title = r.raw;
       r.valueEl = el("span", "value", ""); r.atEl = el("span", "at", "");
       line.append(el("span", null, r.label), r.valueEl, r.atEl);
-      labels.appendChild(line);
+      block.appendChild(line);
       r.y = y; r.h = h;
       if (r.kind === "line") {
         let lo = Infinity, hi = -Infinity;
@@ -228,7 +233,8 @@ function buildChart(ch, state) {
       }
       y += h;
     }
-  }
+    L.h = y - L.y;
+  });
   ch.height = y + AXIS_H;
   ch.canvas = el("canvas"); ch.canvas.style.height = ch.height + "px";
   plot.append(labels, ch.canvas);
@@ -293,9 +299,11 @@ function draw(ch) {
   }
   g.strokeStyle = css("--axis");
   g.beginPath(); g.moveTo(0, bottom + 0.5); g.lineTo(w, bottom + 0.5); g.stroke();
-  // group bands
+  // group bands: every other group tinted, a divider on top of each, as in the label column
   for (const L of ch.layout) {
-    g.fillStyle = css("--grid"); g.globalAlpha = 0.5; g.fillRect(0, L.y, w, L.h); g.globalAlpha = 1;
+    if (L.k % 2) { g.fillStyle = css("--band"); g.fillRect(0, L.y, w, L.h); }
+    g.strokeStyle = css("--divider"); g.lineWidth = 1;
+    g.beginPath(); g.moveTo(0, L.y + 0.5); g.lineTo(w, L.y + 0.5); g.stroke();
   }
   // rows
   for (const grp of ch.groups) for (const r of grp.rows) drawRow(g, r, w, xOf);
