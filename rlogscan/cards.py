@@ -4,12 +4,15 @@
 
 summary is {"columns": [...], "rows": [{"cells": [...], "bad": [...]}]}, a row per card. A card is
 {"sentence", "position", "flags", "milestones": [{"t", "dt", "what", "who", "bad"}], "charts": [...]}, and a chart
-{"name", "anchor", "a", "b", "marks": [{"n", "t", "label", "bad"}], "groups": [{"group", "rows": [{"label", "raw",
-"kind", "t", "v", "hold", "labels"}]}]}, its times in seconds from its anchor. Rows are "state" lanes (filled where
-not 0, named by their value table), "line" rows (their own y range) or "events" (a dot per frame, named).
+{"name", "anchor", "offset", "a", "b", "marks": [{"n", "t", "label", "bad"}], "groups": [{"group", "rows":
+[{"label", "raw", "kind", "t", "v", "hold", "labels"}]}]}, its times in seconds from its anchor. Rows are "state"
+lanes (filled where not 0, named by their value table), "line" rows (their own y range) or "events" (a dot per
+frame, named).
 
-On a chart the cursor reads every row (the last frame at or before it, its time beside the value); a drag measures
-the time between two points; j and k go to the next and previous card. Nothing is loaded from outside the page.
+On a chart the cursor reads every row (the last frame at or before it, its time beside the value); a click locks
+that time for the card's charts (offset is each chart's anchor from the standstill), so it stays while scrolling,
+and a click on the locked line or Esc unlocks it; a drag measures the time between two points; j and k go to the
+next and previous card. Nothing is loaded from outside the page.
 """
 import html as _html
 import json
@@ -96,8 +99,9 @@ canvas { flex: 1; min-width: 0; display: block; cursor: crosshair; }
 <body>
 <h1>__TITLE__</h1>
 <div class="hint">A card per stop: its sentence, the milestones (time from standstill), and the stop and the launch
-charted from their moment. On a chart, hover reads every row (the frame read, and its time); drag measures between
-two points. j / k: next / previous stop. Red: late, missing, or wrong.</div>
+charted from their moment. On a chart, hover reads every row (the frame read, and its time); click locks that time
+on the card's charts (click the line again or Esc to unlock); drag measures between two points. j / k: next /
+previous stop. Red: late, missing, or wrong.</div>
 <div class="box summary" id="summary"></div>
 <div id="cards"></div>
 <div id="notes"></div>
@@ -145,7 +149,7 @@ const summary = DATA.summary, cardEls = [];
 
 // ***** cards *****
 const ROW_H = { state: 20, events: 20, line: 40 }, GROUP_H = 18, MARKS_H = 42, AXIS_H = 20;
-const charts = [];
+const charts = [], states = [];
 DATA.cards.forEach((card, k) => {
   const box = el("div", "box card");
   box.appendChild(el("h2", null, card.sentence));
@@ -180,7 +184,9 @@ DATA.cards.forEach((card, k) => {
   table.append(thead, tbody);
   ms.appendChild(table);
   const chartsBox = el("div", "charts");
-  for (const ch of card.charts) chartsBox.appendChild(buildChart(ch));
+  const state = { locked: null, charts: [] };  // the card's locked time, from its standstill: shared by its charts
+  states.push(state);
+  for (const ch of card.charts) chartsBox.appendChild(buildChart(ch, state));
   columns.append(ms, chartsBox);
   box.appendChild(columns);
   document.getElementById("cards").appendChild(box);
@@ -188,7 +194,7 @@ DATA.cards.forEach((card, k) => {
 });
 for (const n of DATA.notes) document.getElementById("notes").appendChild(el("div", "note", n));
 
-function buildChart(ch) {
+function buildChart(ch, state) {
   const wrap = el("div", "chart");
   const h3 = el("h3", null, ch.name);
   h3.appendChild(el("span", "anchor", " · seconds from " + ch.anchor));
@@ -227,22 +233,31 @@ function buildChart(ch) {
   ch.canvas = el("canvas"); ch.canvas.style.height = ch.height + "px";
   plot.append(labels, ch.canvas);
   wrap.appendChild(plot);
-  ch.cursor = null; ch.drag = null;
+  ch.hover = null; ch.drag = null; ch.down = null; ch.state = state;
+  state.charts.push(ch);
   const timeAt = e => {
     const r = ch.canvas.getBoundingClientRect();
     return ch.a + (e.clientX - r.left) / r.width * (ch.b - ch.a);
   };
+  const pxPerS = () => ch.canvas.getBoundingClientRect().width / (ch.b - ch.a);
   ch.canvas.addEventListener("mousemove", e => {
-    ch.cursor = timeAt(e);
-    if (ch.drag) ch.drag[1] = ch.cursor;
+    ch.hover = timeAt(e);
+    if (ch.down && Math.abs(e.clientX - ch.down.x) > 3) ch.drag = [ch.down.t, ch.hover];  // a drag: measuring
     draw(ch);
   });
-  ch.canvas.addEventListener("mouseleave", () => { ch.cursor = null; draw(ch); });
-  ch.canvas.addEventListener("mousedown", e => { ch.drag = [timeAt(e), timeAt(e)]; ch.measured = null; draw(ch); });
+  ch.canvas.addEventListener("mouseleave", () => { ch.hover = null; draw(ch); });
+  ch.canvas.addEventListener("mousedown", e => { ch.down = { x: e.clientX, t: timeAt(e) }; });
   window.addEventListener("mouseup", () => {
-    if (!ch.drag) return;
-    ch.measured = Math.abs(ch.drag[1] - ch.drag[0]) > 0.001 ? ch.drag.slice() : null;
-    ch.drag = null; draw(ch);
+    if (!ch.down) return;
+    if (ch.drag) {
+      ch.measured = Math.abs(ch.drag[1] - ch.drag[0]) > 0.001 ? ch.drag.slice() : null;
+    } else {  // a click: lock the time there, or unlock it when clicking the locked line
+      const at = ch.down.t + ch.offset;
+      const onLock = state.locked !== null && Math.abs(state.locked - at) * pxPerS() <= 5;
+      state.locked = onLock ? null : at;
+    }
+    ch.drag = null; ch.down = null;
+    for (const c of state.charts) draw(c);
   });
   charts.push(ch);
   return wrap;
@@ -309,12 +324,23 @@ function draw(ch) {
     g.globalAlpha = 1; g.strokeStyle = css("--measure");
     for (const x of [p, q]) { g.beginPath(); g.moveTo(x, MARKS_H); g.lineTo(x, bottom); g.stroke(); }
   }
-  // cursor, and every row's frame at it
-  if (ch.cursor !== null) {
-    const px = Math.round(xOf(ch.cursor)) + 0.5;
-    g.strokeStyle = css("--ink"); g.globalAlpha = 0.7;
-    g.beginPath(); g.moveTo(px, MARKS_H); g.lineTo(px, bottom); g.stroke(); g.globalAlpha = 1;
+  // the locked time (the card's, in this chart's frame), the pointer, and every row's frame at the one read
+  const locked = ch.state.locked === null ? null : ch.state.locked - ch.offset;
+  const lockedHere = locked !== null && locked >= ch.a && locked <= ch.b;
+  if (lockedHere) {
+    const px = Math.round(xOf(locked)) + 0.5;
+    g.strokeStyle = css("--ink"); g.lineWidth = 2;
+    g.beginPath(); g.moveTo(px, MARKS_H - 6); g.lineTo(px, bottom); g.stroke(); g.lineWidth = 1;
+    g.fillStyle = css("--ink"); g.beginPath();  // a pin head on the locked line
+    g.moveTo(px - 5, MARKS_H - 10); g.lineTo(px + 5, MARKS_H - 10); g.lineTo(px, MARKS_H - 4); g.fill();
   }
+  if (ch.hover !== null) {
+    const px = Math.round(xOf(ch.hover)) + 0.5;
+    g.strokeStyle = css("--ink"); g.globalAlpha = locked === null ? 0.7 : 0.55;
+    g.setLineDash(locked === null ? [] : [3, 3]);
+    g.beginPath(); g.moveTo(px, MARKS_H); g.lineTo(px, bottom); g.stroke(); g.globalAlpha = 1; g.setLineDash([]);
+  }
+  ch.cursor = locked !== null ? (lockedHere ? locked : null) : ch.hover;  // the time read: locked wins
   for (const grp of ch.groups) for (const r of grp.rows) {
     const i = ch.cursor === null ? -1 : frameAt(r, ch.cursor);
     r.valueEl.textContent = ch.cursor === null ? "" : i < 0 ? "-" : named(r, r.v[i]);
@@ -326,7 +352,12 @@ function draw(ch) {
       g.lineWidth = 2; g.strokeStyle = css("--surface"); g.stroke();
     }
   }
-  let text = ch.cursor === null ? "hover to read every row · drag to measure" : "at " + signed(ch.cursor);
+  let text = locked !== null
+    ? (lockedHere ? "locked at " : "locked outside this chart, at ") + signed(locked)
+      + (ch.hover !== null ? " · pointer " + signed(ch.hover) + " (" + ((ch.hover - locked) >= 0 ? "+" : "")
+         + ((ch.hover - locked) * 1000).toFixed(0) + " ms)" : "") + " · click the line or Esc to unlock"
+    : ch.cursor === null ? "hover to read every row · click to lock the time · drag to measure"
+    : "at " + signed(ch.cursor) + " · click to lock";
   if (ch.cursor !== null) {  // a milestone line within 4 px: name it
     const near = ch.marks.filter(m => Math.abs(xOf(m.t) - xOf(ch.cursor)) <= 4);
     if (near.length) text += " · " + near.map(m => m.n + " " + m.label + " (" + signed(m.t) + ")").join(", ");
@@ -404,6 +435,7 @@ function go(k) {
   cardEls[k].scrollIntoView({ behavior: "smooth", block: "start" });
 }
 window.addEventListener("keydown", e => {
+  if (e.key === "Escape") { for (const s of states) s.locked = null; drawAll(); }
   if (e.key === "j") go(Math.min(cardEls.length - 1, current + 1));
   if (e.key === "k") go(Math.max(0, current - 1));
 });

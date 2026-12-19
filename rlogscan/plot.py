@@ -11,7 +11,8 @@ than 5 of its series' mean intervals: past that the line breaks (and a lane's ga
 draws as a steady value. Stops, when given, are listed in a table above; a row zooms to the stop, and they are
 shaded on every panel. The wheel zooms, a drag pans, a double click resets, and hovering shows every series' value
 at that time (the last frame at or before it, - in a gap): that frame is marked with a dot, and its time is given
-beside the value. Zoomed in, every frame gets a dot. Nothing is loaded from outside the page.
+beside the value. A click locks that time, so it stays while scrolling; a click on it or Esc unlocks it. Zoomed
+in, every frame gets a dot. Nothing is loaded from outside the page.
 """
 import html as _html
 import json
@@ -198,7 +199,7 @@ if (segments.length) lo = Math.min(lo, segments[0].t);
 if (!isFinite(lo)) { lo = 0; hi = 1; }
 if (hi <= lo) hi = lo + 1;
 const full = [lo, hi];
-let view = full.slice(), cursor = null, current = -1;
+let view = full.slice(), cursor = null, pointer = null, locked = null, current = -1;  // cursor: the time read
 
 // ***** layout *****
 const LANE = 22, LINES_H = 150, LABELS_W = 360;  // every canvas starts LABELS_W in: one time, one x
@@ -333,11 +334,16 @@ function shadeGaps(g, s, w, y, h) {
   }
   g.globalAlpha = 1;
 }
-function cursorLine(g, w, h) {
+function cursorLine(g, w, h) {  // the time read: bold when locked, the pointer then dashed beside it
+  if (locked !== null && pointer !== null) {
+    const x = Math.round(xOf(pointer, w)) + 0.5;
+    g.strokeStyle = css("--cursor"); g.globalAlpha = 0.5; g.lineWidth = 1; g.setLineDash([3, 3]);
+    g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); g.globalAlpha = 1; g.setLineDash([]);
+  }
   if (cursor === null) return;
   const x = Math.round(xOf(cursor, w)) + 0.5;
-  g.strokeStyle = css("--cursor"); g.globalAlpha = 0.6; g.lineWidth = 1;
-  g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); g.globalAlpha = 1;
+  g.strokeStyle = css("--cursor"); g.globalAlpha = locked === null ? 0.6 : 1; g.lineWidth = locked === null ? 1 : 2;
+  g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); g.globalAlpha = 1; g.lineWidth = 1;
 }
 function niceStep(span, n) {
   const raw = span / n, p = Math.pow(10, Math.floor(Math.log10(raw)));
@@ -496,8 +502,11 @@ function draw() {
   for (const p of panels) p.kind === "lines" ? drawLines(p) : drawLanes(p);
   drawAxis();
   const readout = document.getElementById("readout");
-  readout.textContent = cursor === null ? "hover a panel to read every value at that time"
-    : "t = " + cursor.toFixed(3) + " s" + where(cursor);
+  readout.textContent = cursor === null ? "hover a panel to read every value at that time; click to lock it"
+    : (locked !== null ? "locked at " : "t = ") + cursor.toFixed(3) + " s" + where(cursor)
+      + (locked !== null && pointer !== null ? " · pointer " + ((pointer - locked) >= 0 ? "+" : "")
+         + ((pointer - locked) * 1000).toFixed(0) + " ms" : "")
+      + (locked !== null ? " · click it again or Esc to unlock" : " · click to lock");
   for (const p of panels) for (const s of p.series) {
     const i = cursor === null ? -1 : frameAt(s, cursor);
     s.valueEl.textContent = cursor === null ? "" : i < 0 ? "-" : named(s, s.v[i]);
@@ -522,18 +531,30 @@ for (const c of [...panels.map(p => p.canvas), axis]) {
     view = [a, b]; redraw();
   }, { passive: false });
   c.addEventListener("mousedown", e => {
-    drag = { x: e.clientX, view: view.slice(), w: c.getBoundingClientRect().width };
+    drag = { x: e.clientX, view: view.slice(), w: c.getBoundingClientRect().width, at: timeAt(e, c), moved: false };
   });
-  c.addEventListener("mousemove", e => { cursor = timeAt(e, c); redraw(); });
-  c.addEventListener("mouseleave", () => { cursor = null; redraw(); });
+  c.addEventListener("mousemove", e => { pointer = timeAt(e, c); cursor = locked ?? pointer; redraw(); });
+  c.addEventListener("mouseleave", () => { pointer = null; cursor = locked; redraw(); });
   c.addEventListener("dblclick", () => { view = full.slice(); redraw(); });
 }
 window.addEventListener("mousemove", e => {
   if (!drag) return;
+  if (Math.abs(e.clientX - drag.x) > 3) drag.moved = true;
   const dt = (e.clientX - drag.x) / drag.w * (drag.view[1] - drag.view[0]);
   view = [drag.view[0] - dt, drag.view[1] - dt]; redraw();
 });
-window.addEventListener("mouseup", () => { drag = null; });
+window.addEventListener("mouseup", () => {
+  if (drag && !drag.moved) {  // a click, not a pan: lock the time there, or unlock it clicking the locked line
+    const onLock = locked !== null && Math.abs(locked - drag.at) / (view[1] - view[0]) * drag.w <= 5;
+    locked = onLock ? null : drag.at;
+    cursor = locked ?? pointer;
+    redraw();
+  }
+  drag = null;
+});
+window.addEventListener("keydown", e => {
+  if (e.key === "Escape") { locked = null; cursor = pointer; redraw(); }
+});
 window.addEventListener("resize", redraw);
 draw();
 </script>
