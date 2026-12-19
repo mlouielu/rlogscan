@@ -118,6 +118,12 @@ sel.buses[0][0].sha256, sel.buses[0][0].why             # where each DBC came fr
 
 Decoding and selection import the checkout's opendbc, which imports pycapnp: this repo's venv has it (>= 2.3).
 
+## For LLM agents
+
+`skills/rlogscan/SKILL.md` is a skill (the Agent Skills format) for using rlogscan from another project: which tool
+for which question, and the traps. Link it in, e.g. `ln -s $PWD/skills/rlogscan ~/.claude/skills/rlogscan`.
+`AGENTS.md` (read by Claude Code through `CLAUDE.md`) is for working on rlogscan itself.
+
 ## Tests
 
 The tests compare the reader with openpilot's LogReader and the decoder with opendbc's CANParser, value by value,
