@@ -39,6 +39,15 @@ def segment_name(path: Path) -> str:
   return seg.name
 
 
+def segment_key(name: str) -> tuple[str, int]:
+  """a segment name's place in order: by route, then by segment number (2 before 11), in either layout"""
+  for sep in ("/", "--"):
+    route, _, n = name.rpartition(sep)
+    if route and n.isdigit():
+      return route, int(n)
+  return name, -1
+
+
 def find_segments(where) -> list[Path]:
   if isinstance(where, (list, tuple)):
     return [Path(p) for p in where]

@@ -6,7 +6,7 @@ from rlogscan import ccs, env
 from rlogscan.dbcs import car_params
 from rlogscan.decode import decode, load_dbc
 from rlogscan.reader import ALL, Log
-from rlogscan.route import Route
+from rlogscan.route import Route, segment_key
 from rlogscan.table import concat
 
 ROUTE = "4abab22322be1c0a/2025-06-08--15-31-05"  # TOYOTA_RAV4_TSS2, three consecutive CCS segments
@@ -24,6 +24,12 @@ def route():
 
 def test_finds_ccs_layout_segments_in_order(route):
   assert [s.name for s in route.segments] == SEGMENTS
+
+
+def test_segment_key_orders_by_number():
+  names = ["d/r/11", "d/r/2", "d/q/30", "00000001--abcdef0123--10", "00000001--abcdef0123--9"]
+  assert sorted(names, key=segment_key) == ["00000001--abcdef0123--9", "00000001--abcdef0123--10", "d/q/30", "d/r/2",
+                                            "d/r/11"]
 
 
 def test_finds_device_layout_segments_in_numeric_order(route, tmp_path):

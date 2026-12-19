@@ -149,6 +149,15 @@ def test_plot_writes_each_signals_frames(route_dir, tmp_path):
   assert "give --msg or --event" in run("plot", route_dir, "--out", out, code=2).output
 
 
+def test_ccs_segments_come_out_in_segment_order():
+  """9 before 10, not after it as by name"""
+  nine, ten = (f"4c29401091968353/0000007c--1515ec048b/{n}" for n in (9, 10))
+  args = ["ccs:MAZDA_CX5_2022", "--segment", ten, "--segment", nine, "--msg", "CRZ_INFO", "--src", 0]
+  out = rows(run("dump", *args, "--field", "ACC_ACTIVE"))
+  assert list(dict.fromkeys(r["segment"] for r in out)) == [nine, ten]
+  assert CarSegments("MAZDA_CX5_2022", segments=[ten, nine]).check("CRZ_INFO", 0).meta["segments"] == [nine, ten]
+
+
 def test_compare(route_dir):
   mazda = ccs.local_path(MAZDA)
   out = rows(run("compare", mazda, "--msg", "0x361", "--src", 0, "--dbc", "mazda_2017", "--dbc", "mazda_radar"))
