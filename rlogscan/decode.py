@@ -19,6 +19,7 @@ threads load it; RLOGSCAN_QUIET=1 (the CLI's --quiet), or a warnings filter on D
 """
 import hashlib
 import os
+import re
 import threading
 import warnings
 from pathlib import Path
@@ -94,6 +95,16 @@ def parse_dbc(name_or_path):
 _parsed: dict[tuple[str, str], object] = {}
 _warned: set[str] = set()  # the texts warned of, by sha256: the same text under another name isn't warned of again
 _lock = threading.Lock()
+
+
+def value_names(name_or_path) -> dict[tuple[int, str], dict[int, str]]:
+  """the DBC's value tables (VAL_ lines), {(address, signal): {value: name}}: read from the text, as opendbc's parser
+  keeps them with the quotes that separate names of several words dropped"""
+  text = dbc_text(name_or_path)[2].decode(errors="replace")
+  out = {}
+  for address, signal, body in re.findall(r"^VAL_\s+(\d+)\s+(\w+)\s+(.*?);", text, re.MULTILINE):
+    out[(int(address), signal)] = {int(v): name for v, name in re.findall(r"(-?\d+)\s+\"([^\"]*)\"", body)}
+  return out
 
 
 def find_message(dbc, message: str | int):

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from rlogscan import env
-from rlogscan.decode import DBCLayoutWarning, decode, layout_problems, load_dbc, raw_values
+from rlogscan.decode import DBCLayoutWarning, decode, layout_problems, load_dbc, raw_values, value_names
 from rlogscan.reader import Frames, Log
 
 DBCS = ["mazda_2017", "mazda_radar", "toyota_nodsu_pt_generated", "toyota_tss2_adas"]
@@ -182,3 +182,9 @@ def test_layout_problems_in_opendbc():
 def test_unknown_message_fails():
   with pytest.raises(KeyError):
     decode(frames(0, [], []), load_dbc("mazda_2017"), "NOT_A_MESSAGE", src=0)
+
+
+def test_value_names_keep_names_of_several_words():
+  names = value_names("mazda_2017")
+  assert names[(121, "HOLD_STATE")] == {1: "INIT", 2: "IDLE", 3: "HOLDING", 5: "RELEASING"}
+  assert names[(540, "LANE_STATUS")][0] == "LKAS disabled"
