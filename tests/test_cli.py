@@ -139,6 +139,8 @@ def test_plot_writes_each_signals_frames(route_dir, tmp_path):
   np.testing.assert_allclose(data["tracks"][0]["t"], tab["t"] - start, atol=1e-4)
   np.testing.assert_array_equal(data["tracks"][0]["v"], tab["STEER_TORQUE_DRIVER"])
   assert len(data["tracks"][2]["t"]) == (lka["src"] == 128).sum()
+  t = tab["t"]  # a value is drawn held for 5 mean intervals at most: past that, a gap
+  assert data["tracks"][0]["hold"] == pytest.approx(5 * (t[-1] - t[0]) / (len(t) - 1))
   assert [s["name"] for s in data["segments"]] == SEGMENTS and data["segments"][0]["t"] == 0
   assert "3 tracks" in result.stderr and "<script src" not in out.read_text()  # nothing loaded from outside
   run("plot", route_dir, "--event", "carState:vEgo", "--out", out)
