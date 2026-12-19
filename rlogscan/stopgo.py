@@ -497,8 +497,9 @@ def _hold(t: np.ndarray) -> float | None:
   return 5 * float(t[-1] - t[0]) / (len(t) - 1)
 
 
-def _chart(name: str, anchor_name: str, anchor: float, a: float, b: float, data: Data, card: dict) -> dict:
-  """a chart of the rows from anchor + a to anchor + b, times from the anchor, the milestones in it marked"""
+def _chart(name: str, anchor_name: str, anchor: float, a: float, b: float, data: Data, card: dict, t0: float) -> dict:
+  """a chart of the rows from anchor + a to anchor + b, times from the anchor, the milestones in it marked; offset
+  is the anchor's time from the stop's standstill t0"""
   groups = []
   for group in GROUPS:
     rows = []
@@ -515,7 +516,8 @@ def _chart(name: str, anchor_name: str, anchor: float, a: float, b: float, data:
       groups.append({"group": group, "rows": rows})
   marks = [{"n": n, "t": m.t - anchor, "label": m.what, "bad": m.bad} for n, m in enumerate(card["milestones"], 1)
            if anchor + a <= m.t <= anchor + b]  # numbered as in the card's table
-  return {"name": name, "anchor": anchor_name, "a": a, "b": b, "marks": marks, "groups": groups}
+  return {"name": name, "anchor": anchor_name, "offset": anchor - t0, "a": a, "b": b, "marks": marks,
+          "groups": groups}
 
 
 def _seconds(x):
@@ -538,13 +540,14 @@ def view(route, title: str | None = None) -> tuple[str, list[dict]]:
                          "bad": m.bad})
       prev = m.t
     if stop["ended"] and stop["hold"] < SHORT_STOP:
-      charts = [_chart("Stop and launch", "standstill", t0, STOP_WINDOW[0], t1 - t0 + LAUNCH_WINDOW[1], data, card)]
+      charts = [_chart("Stop and launch", "standstill", t0, STOP_WINDOW[0], t1 - t0 + LAUNCH_WINDOW[1], data, card,
+                       t0)]
     else:
-      charts = [_chart("Stop", "standstill", t0, *STOP_WINDOW, data, card)]
+      charts = [_chart("Stop", "standstill", t0, *STOP_WINDOW, data, card, t0)]
       launch = next(((t, n) for t, n in ((card["go"], "the go"), (card["gas"], "the gas"), (t1, "moving"))
                      if t is not None), None)
       if stop["ended"] and launch is not None:
-        charts.append(_chart("Launch", launch[1], launch[0], *LAUNCH_WINDOW, data, card))
+        charts.append(_chart("Launch", launch[1], launch[0], *LAUNCH_WINDOW, data, card, t0))
     cards.append({"sentence": sentence(k, stop, card, data), "position": position(data, t0), "flags": card["flags"],
                   "milestones": milestones, "charts": charts, "stop": stop, "describe": card})
     delays = card["delays"]
