@@ -82,6 +82,17 @@ def test_check_a_route_and_ccs_segments(route_dir):
   assert out.strip() == chk.markdown() and "3 of 3 segments, 9000 frames" in out
 
 
+def test_a_ccs_target_says_what_it_downloads(route_dir):
+  absent = next(s for s in ccs.database()["TOYOTA_RAV4_TSS2"] if not ccs.local_path(s).exists())
+  args = ["check", "ccs:TOYOTA_RAV4_TSS2", *(a for s in SEGMENTS for a in ("--segment", s)), "--msg",
+          "STEER_TORQUE_SENSOR", "--src", 0]
+  result = run(*args, "--segment", absent, "--no-download")
+  assert f"1 of 4 segments not in {ccs.cache_root()}: reading the 3 there" in result.stderr
+  assert "3 of 3 segments" in result.stdout and not ccs.local_path(absent).exists()
+  assert "downloading" not in run(*args).stderr  # all there
+  assert "are for ccs: targets" in run("dump", route_dir, "--msg", "X", "--no-download", code=2).output
+
+
 def test_compare(route_dir):
   mazda = ccs.local_path(MAZDA)
   out = rows(run("compare", mazda, "--msg", "0x361", "--src", 0, "--dbc", "mazda_2017", "--dbc", "mazda_radar"))
