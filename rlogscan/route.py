@@ -16,10 +16,12 @@ Identical definitions decode each frame once, from the first DBC (meta["also_def
 definition without signals, a placeholder (mazda_radar's CRZ_INFO), gives way to one with them. Counters are checked
 within a segment, never across.
 
-Each segment's CAN frames and DBC selection are kept after the first read; decoded signals never are, so a DBC
+Each segment's CAN frames and DBC selection are kept after the first read (all segments' at once, in threads, by
+r.load() or the first msg); decoded signals never are, so a DBC
 edit is never served stale. meta records the segments, their start times, the message, the DBCs used (name, file,
 sha256, why), the platforms and flags, the opendbc commit and the reader's cereal hash.
 """
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from pathlib import Path
 
@@ -29,6 +31,8 @@ from rlogscan.dbcs import Selection, Source, car_params, select
 from rlogscan.decode import decode, find_message, parse_dbc
 from rlogscan.reader import BUILT_CEREAL_HASH, Frames, Log
 from rlogscan.table import Table
+
+WORKERS = 8  # threads loading a route's segments
 
 
 def segment_name(path: Path) -> str:
@@ -84,9 +88,13 @@ class Segment:
       self._car = car_params(self.log())
     return self._car
 
-  def _load(self) -> tuple[Frames, Selection, float]:
+  def load(self, log: Log | None = None):
+    """read the frames, the DBC selection and the start now, from log when it is already open"""
+    self._load(log)
+
+  def _load(self, log: Log | None = None) -> tuple[Frames, Selection, float]:
     if self._loaded is None:
-      log = self.log()
+      log = log or self.log()
       self._car = car_params(log)
       fallback = (lambda: self.route.lend_car_params(self)) if self.route is not None else None
       self._loaded = (log.can(), select(log, self.dbc, fallback), log.span()[0])
@@ -140,11 +148,19 @@ class Route:
   def __len__(self) -> int:
     return len(self.segments)
 
+  def load(self, workers=WORKERS):
+    """every segment's frames read now, in threads (the reader and zstd release the GIL)"""
+    todo = [s for s in self.segments if s._loaded is None]
+    if len(todo) > 1:
+      with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(lambda s: s.load(), todo))
+
   def _meta(self, **extra) -> dict:
     return {"route": str(self.where), "segments": [s.name for s in self.segments], "cereal": BUILT_CEREAL_HASH,
             **extra}
 
   def msg(self, message: str | int, src: int | None = None, dbc: str | None = None) -> Table:
+    self.load()
     found = []  # (segment, src, source, dbc, message) for every selected DBC that defines the message
     for i, seg in enumerate(self.segments):
       srcs = [src] if src is not None else np.unique(seg.frames.src).tolist()
