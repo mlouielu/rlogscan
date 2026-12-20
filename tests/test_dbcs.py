@@ -8,9 +8,19 @@ from rlogscan import env
 from rlogscan.dbcs import port_buses, select, source
 from rlogscan.reader import Log
 
+
+def _radar(platform: str) -> list[str]:
+  """the port's radar DBC, which some opendbc versions give a platform and others don't"""
+  env.use_openpilot()
+  from opendbc.car import Bus
+  from opendbc.car.values import PLATFORMS
+  radar = PLATFORMS[platform].config.dbc_dict.get(Bus.radar)
+  return [radar] if radar else []
+
+
 # what each test segment's port reads, by bus
 EXPECT = {
-  "MAZDA_CX5_2022": ("MAZDA CX-5 2022", {0: ["mazda_2017", "mazda_radar"], 2: ["mazda_2017"]}),
+  "MAZDA_CX5_2022": ("MAZDA CX-5 2022", {0: ["mazda_2017", *_radar("MAZDA_CX5_2022")], 2: ["mazda_2017"]}),
   "TOYOTA_RAV4_TSS2": ("TOYOTA RAV4 HYBRID 2019", {0: ["toyota_nodsu_pt_generated"], 1: ["toyota_tss2_adas"],
                                                    2: ["toyota_nodsu_pt_generated"]}),
 }

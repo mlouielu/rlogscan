@@ -19,6 +19,9 @@ scons -u cereal
 
 # here: build the reader with openpilot's venv python
 $OPENPILOT_ROOT/.venv/bin/python build.py
+# or, for a checkout that was never built: generate cereal's C++ here, with any python that has the capnproto
+# package openpilot vendors (pip install comma-deps-capnproto)
+python build.py --gen-cereal
 
 # the CLI, in this repo's own venv
 uv sync
@@ -28,13 +31,26 @@ uv sync
 Rebuild after cereal changes: the reader warns on import when the cereal it was built from differs from the
 checkout's, and `rlogscan info` exits 1.
 
+### Which openpilot
+
+rlogscan decodes with the DBCs, car ports and cereal schema of the checkout it reads against, so a fork's extra
+signals and fields are there when you point it at the fork, and not otherwise. CI tests against upstream
+[openpilot master](https://github.com/commaai/openpilot). Against a checkout whose DBCs lack a signal:
+
+- A query of the signal fails in one line (`no signal ...; there are ...`), listing the ones the DBC has.
+- `stopgo` drops the rows and milestones it can't fill and lists them in the page's notes (`not in the DBC:
+  EPB.HOLD_STATE`). On upstream's `mazda_2017.dbc` that is the body's hold state and the radar's stop bits and
+  unlatch pulse: the cards keep the car's own milestones and the CAN rows the DBC has.
+- The DBCs come from the port: upstream's Mazda platforms select no radar DBC, so the radar's tracks need it named,
+  e.g. `--dbc 0=mazda_2017 --dbc 0=mazda_radar`.
+
 ## Command line
 
 ```sh
 R=logs/00000001--abcdef0123                                        # a route: <dir>/<route>, a CCS route directory, or one rlog
-rlogscan dump  $R --msg CRZ_INFO --src 0 --where "STOPPING == 1" --field ACCEL_CMD --out stops.csv
+rlogscan dump  $R --msg CRZ_INFO --src 0 --where "ACC_ACTIVE == 1" --field ACCEL_CMD --out accel.csv
 rlogscan dump  $R --event carState --field vEgo --field aEgo
-rlogscan runs  $R --msg CRZ_INFO --src 0 --where "STOPPING == 1"      # each stop: segment, start in it, duration
+rlogscan runs  $R --msg CRZ_CTRL --src 0 --where "CRZ_ACTIVE == 1"    # each engagement: segment, start in it, duration
 rlogscan check $R --msg CRZ_INFO --src 0                               # Markdown: Hz, gaps, rates, ranges, values
 
 export RLOGSCAN_CCS=/data/ccs                                          # or --root: where CCS segments go
@@ -48,10 +64,11 @@ rlogscan ccs download MAZDA_CX9_2021 --n 20 --seed 0   # those not there yet; ru
 rlogscan check   ccs:MAZDA_CX5_2022 --msg CRZ_INFO --src 0             # every segment; --n 200 --seed 0 to sample
 rlogscan check   ccs:MAZDA_CX5_2022 --msg CRZ_INFO --no-download       # only the segments already there
 rlogscan check   ccs:MAZDA_CX5_2022,MAZDA_CX9_2021 --msg CRZ_CTRL --segment <dongle/route/seg>
-rlogscan compare ccs:MAZDA_CX5_2022 --msg 0x361 --src 0 --dbc mazda_2017 --dbc mazda_radar
-rlogscan compare $R --msg 0x361 --src 0 --dbc mazda_2017 --dbc mazda_radar   # the frames side by side, CSV
+D="--dbc 0=mazda_2017 --dbc 0=mazda_radar"   # both on bus 0: the port selects no radar DBC
+rlogscan compare ccs:MAZDA_CX5_2022 --msg 0x361 --src 0 $D --dbc mazda_2017 --dbc mazda_radar
+rlogscan compare $R --msg 0x361 --src 0 $D --dbc mazda_2017 --dbc mazda_radar   # the frames side by side, CSV
 rlogscan dump    $R --msg CRZ_INFO --dbc pt=findings.dbc                     # overrides: role=path or bus=name
-rlogscan dump    $R --msg CRZ_CTRL --src 0 --with CAM_LANEINFO@2:LAS_FAULT --max-age 0.6 --where "LAS_FAULT == 1"
+rlogscan dump    $R --msg CRZ_CTRL --src 0 --with CAM_LANEINFO@2:LINE_VISIBLE --max-age 0.6 --where "LINE_VISIBLE == 0"
 rlogscan plot    $R --msg CRZ_CTRL@0:CRZ_ACTIVE --msg ENGINE_DATA@0:SPEED,PEDAL_GAS --out t.html  # a browser timeline
 rlogscan stopgo  $R --out stops.html          # a card per stop: who held, who asked to go, each link timed
                                               # (a CCS segment too: stops from CAN, the radar's own bits)
@@ -72,10 +89,10 @@ from rlogscan.route import Route
 
 r = Route("logs/00000001--abcdef0123")                  # or Route([rlog, ...]), Route(..., dbc={"pt": "x.dbc"})
 tab = r.msg("CRZ_INFO", src=0)                          # t, segment, src, a column per signal, checksum/counter_ok
-r.msg(0x361, dbc="mazda_radar")                         # by address; dbc= picks when two DBCs define it differently
+r.msg(0x361, dbc="mazda_radar")                         # by address; dbc= picks when two selected DBCs define it
 r.event("carState", ["vEgo", "aEgo"])
-runs = tab.where("STOPPING == 1").runs()                # segment, src, start, end, duration, rows, start_in_segment
-crz = r.msg("CRZ_CTRL", src=0).asof(r.msg("CAM_LANEINFO", src=2), ["LAS_FAULT"], max_age=0.6)  # + its age
+runs = tab.where("ACC_ACTIVE == 1").runs()              # segment, src, start, end, duration, rows, start_in_segment
+crz = r.msg("CRZ_CTRL", src=0).asof(r.msg("CAM_LANEINFO", src=2), ["LINE_VISIBLE"], max_age=0.6)  # + its age
 tab.meta["dbc"]                                         # the DBCs used: name, file, sha256, why
 ```
 
@@ -121,7 +138,7 @@ Which DBCs decode which bus, from the log's carParams as the car's port reads th
 ```python
 from rlogscan.dbcs import select
 
-sel = select(log)                                       # a CX-5: {0: [mazda_2017, mazda_radar], 2: [mazda_2017]}
+sel = select(log)                                       # a CX-5: {0: [mazda_2017], 2: [mazda_2017]}
 sel = select(log, dbc={"pt": "findings.dbc"})           # one role replaced, the others still from carParams
 sel = select(log, dbc={0: ["mazda_2017"]})              # by bus, carParams not needed
 sel.for_src(128)                                        # an echo of a sent frame: bus 0's DBCs
@@ -148,6 +165,11 @@ layout, works as it is. huggingface_hub's own state goes under it too (`.cache/h
 uv sync --group test
 RLOGSCAN_CCS=<dir> .venv/bin/python -m pytest
 ```
+
+`.github/workflows/test.yml` runs the same on each push and pull request, and weekly, against a shallow clone of
+upstream openpilot master: `build.py --gen-cereal` builds the reader without building openpilot, and the segments are
+cached between runs. The tests check only what upstream's DBCs define; where a fork's DBC adds a signal a test
+reads, it checks that too.
 
 ## In a sandbox (nono)
 
