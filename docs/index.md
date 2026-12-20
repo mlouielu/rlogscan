@@ -9,6 +9,7 @@ from the command line or Python.
 - [commaCarSegments](ccs.md): browsing and downloading the public dataset, and querying a whole platform.
 - [Python](python.md): the same from Python, and how it maps from LogReader.
 - [Which openpilot](openpilot.md): upstream, forks, and what happens when a DBC lacks a signal.
+- [API reference](api.md): every public class and function, from their docstrings.
 - [Development](development.md): tests, CI and these docs.
 
 ```{toctree}
@@ -19,5 +20,6 @@ cli
 ccs
 python
 openpilot
+api
 development
 ```
