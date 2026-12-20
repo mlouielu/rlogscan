@@ -19,9 +19,9 @@ too.
 
 ## CI
 
-`.github/workflows/test.yml` builds the reader against a shallow clone of upstream openpilot master
-(`build.py --gen-cereal`, no openpilot build), then runs the tests and ruff. It runs on each push and pull request,
-and weekly, since upstream moves without a push here. The segments are cached between runs.
+`.github/workflows/test.yml` builds the reader against a shallow clone of upstream openpilot master (`rlogscan
+build` generates cereal's C++, no openpilot build), then runs the tests and ruff. It runs on each push and pull
+request, and weekly, since upstream moves without a push here. The segments are cached between runs.
 
 ## These docs
 

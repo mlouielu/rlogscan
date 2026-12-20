@@ -6,7 +6,8 @@ For *using* rlogscan, see `skills/rlogscan/SKILL.md` and the README. This file i
 
 - `csrc/rlog_capnp.cc`: the Cap'n Proto reader, with cereal's schema compiled in, behind a ctypes C ABI.
   - `rlog_abi()` must match `ABI` in `rlogscan/reader.py`. Bump both together when the ABI changes.
-  - `build.py` compiles it into `rlogscan/_rlog_capnp.so`, along with a hash of the cereal it was built from.
+  - `rlogscan build` (`rlogscan/build.py`) compiles it into `rlogscan/_rlog_capnp.so`, with the hashes of the cereal
+    C++ and of `csrc/` it was built from: the reader warns when either changes, and `rlogscan info` exits 1.
 - `rlogscan/reader.py`: `Log` (span, get, text, can), and `Frames`.
 - `rlogscan/decode.py`: DBC loading, cached by the sha256 of the text, and numpy decoding with opendbc's bit
   semantics. Also the checksum and counter checks.
@@ -25,7 +26,7 @@ For *using* rlogscan, see `skills/rlogscan/SKILL.md` and the README. This file i
 ## Build and test
 
 ```sh
-$OPENPILOT_ROOT/.venv/bin/python build.py        # the reader; rerun after cereal changes (--gen-cereal: no scons)
+uv run rlogscan build                             # the reader; rerun after cereal or csrc/ changes
 uv sync --group test
 RLOGSCAN_CCS=<dir> .venv/bin/python -m pytest     # downloads the CCS segments the tests use, once
 $OPENPILOT_ROOT/.venv/bin/ruff check .            # indent 2, line length 120
@@ -60,8 +61,8 @@ $OPENPILOT_ROOT/.venv/bin/ruff check .            # indent 2, line length 120
 - Compiling needs `/usr/include` readable (start the session with `--read /usr/include`).
 - capnproto before 1.2 opens `/` without an O_PATH fallback, and the sandbox denies it. So openpilot's pinned pycapnp
   2.1 aborts on schema load: decode and test with this repo's venv (pycapnp >= 2.3). capnpc does the same, so
-  `build.py --gen-cereal` fails in the sandbox; build cereal with scons outside it, or let CI do it. Leave
-  openpilot's pin alone: the device's Python ships in AGNOS.
+  generating cereal's C++ in `rlogscan build` fails in the sandbox; build cereal with scons outside it, or let CI do
+  it. Leave openpilot's pin alone: the device's Python ships in AGNOS.
 - Process pools need `/dev/shm`, which the sandbox denies. Parallel work uses threads; the reader and zstd release
   the GIL.
 - In a double-quoted shell command, backticks run.

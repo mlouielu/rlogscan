@@ -15,7 +15,7 @@ every pointer checked by capnp. No pycapnp.
 t is seconds of logMonoTime, a is float64 [rows, fields]. A field is a name (a number, bool or enum) or (name, i) for
 element i of a list of numbers, (name, "len") for its length. A path step is a struct field's name, (name, i) for
 element i of a List(struct) field, or ALL as the only step for an event that is itself a list.
-Build: build.py
+Build: rlogscan build (rlogscan/build.py)
 """
 import ctypes as ct
 import warnings
@@ -31,10 +31,10 @@ ABI = 5  # csrc/rlog_capnp.cc's rlog_abi()
 ALL = "all"
 
 if not LIB.exists():
-  raise ImportError(f"{LIB} is not built: run build.py with openpilot's venv python")
+  raise ImportError(f"{LIB} is not built: run rlogscan build")
 native = ct.CDLL(str(LIB))
 if not hasattr(native, "rlog_abi") or native.rlog_abi() != ABI:
-  raise ImportError(f"{LIB} is from an older rlogscan: rerun build.py")
+  raise ImportError(f"{LIB} is from an older rlogscan: run rlogscan build")
 native.rlog_cereal_hash.argtypes = []
 native.rlog_cereal_hash.restype = ct.c_char_p
 native.rlog_span.argtypes = [ct.c_char_p, ct.c_size_t] + [ct.c_void_p] * 3
@@ -53,6 +53,11 @@ native.rlog_fast.argtypes = [ct.c_int]
 native.rlog_fast.restype = ct.c_int
 
 BUILT_CEREAL_HASH = native.rlog_cereal_hash().decode()
+BUILT_SOURCE_HASH = "unknown"  # a build from before the source hash
+if hasattr(native, "rlog_source_hash"):
+  native.rlog_source_hash.argtypes = []
+  native.rlog_source_hash.restype = ct.c_char_p
+  BUILT_SOURCE_HASH = native.rlog_source_hash().decode()
 
 
 def read_words(on: bool) -> bool:
@@ -61,19 +66,23 @@ def read_words(on: bool) -> bool:
   return bool(native.rlog_fast(int(on)))
 
 
-def cereal_stale() -> str | None:
-  """why the build doesn't match the checkout's cereal, or None when it does"""
+def stale() -> list[str]:
+  """why the build is out of date: the checkout's cereal or the reader's source changed since; empty when current"""
+  why = []
   try:
     now = env.cereal_hash()
+    if now != BUILT_CEREAL_HASH:
+      why.append(f"cereal changed since the reader was built ({BUILT_CEREAL_HASH[:12]} -> {now[:12]})")
   except (RuntimeError, OSError) as e:
-    return f"cannot check the reader's cereal: {e}"
-  if now != BUILT_CEREAL_HASH:
-    return f"cereal changed since the reader was built ({BUILT_CEREAL_HASH[:12]} -> {now[:12]}): rerun build.py"
-  return None
+    why.append(f"cannot check the reader's cereal: {e}")
+  source = env.reader_source_hash()
+  if source is not None and source != BUILT_SOURCE_HASH:
+    why.append(f"the reader's source (csrc/) changed since it was built ({BUILT_SOURCE_HASH[:12]} -> {source[:12]})")
+  return why
 
 
-if (_why := cereal_stale()) is not None:
-  warnings.warn(_why, stacklevel=2)
+if _why := stale():
+  warnings.warn("; ".join(_why) + ": run rlogscan build", stacklevel=2)
 
 
 def decompress(path) -> bytes:

@@ -32,26 +32,21 @@ rlogscan check ccs:MAZDA_CX5_2022 --msg CRZ_CTRL --src 0 --no-download
 ## Build and install
 
 ```sh
-# the venv, with the rlogscan command in .venv/bin
-uv sync
+# the venv, cereal's C++ if openpilot hasn't been built, then the reader
+uv run rlogscan build
 
-# capnproto: its capnpc, headers and libraries
-uv pip install --python .venv comma-deps-capnproto
-
-# cereal's C++ into the checkout, then the reader
-.venv/bin/python build.py --gen-cereal
-
-# the checkout and the build it found
-.venv/bin/rlogscan info
+# the openpilot checkout, and whether the reader is up to date with it
+uv run rlogscan info
 ```
 
-In an openpilot you already build with scons, `$OPENPILOT_ROOT/.venv/bin/python build.py` uses its generated C++
-instead. See [Install](docs/install.md).
+rlogscan looks for openpilot in the directories above it; anywhere else, set `OPENPILOT_ROOT`. `uv run rlogscan`
+runs the CLI, or activate `.venv` to run `rlogscan` directly. See [Install](docs/install.md).
 
 ## When to rebuild
 
-Rerun `build.py` when openpilot's cereal schema changes (the reader warns on import, and `rlogscan info` exits 1),
-or when rlogscan's reader in `csrc/` does (an `ImportError` says so). DBC changes need no rebuild.
+Rerun `uv run rlogscan build` when openpilot's cereal schema changes, or rlogscan's reader in `csrc/` does. Every
+command then warns `... changed since the reader was built: run rlogscan build`, and `rlogscan info` says what is out
+of date and exits 1. DBC changes need no rebuild.
 
 ## How-to
 

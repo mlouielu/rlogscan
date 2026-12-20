@@ -13,7 +13,8 @@ traps.
 ## Setup facts
 
 - Run it from its own venv: `<rlogscan>/.venv/bin/rlogscan` and `<rlogscan>/.venv/bin/python`. openpilot's venv
-  can't decode (its pycapnp is too old), but its Python is fine for build.py.
+  can't decode (its pycapnp is too old).
+- `rlogscan info` says whether the reader is up to date with the checkout; if not, `rlogscan build` (about 5 s).
 - It finds openpilot through `OPENPILOT_ROOT`, or a parent directory holding `openpilot/` and `opendbc_repo/`.
   `rlogscan info` shows which checkout it found, and exits 1 if the reader needs a rebuild after a cereal change.
 - CCS needs a download directory: `--root DIR`, or `RLOGSCAN_CCS`. There is no default.
