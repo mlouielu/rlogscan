@@ -41,6 +41,25 @@ def test_stats_agree_with_logreader(segment):
   assert st["bytes"] == segment.path.stat().st_size
 
 
+def test_cached_stats_read_each_log_once(tmp_path, monkeypatch):
+  import os
+  import shutil
+
+  from rlogscan import carsegments
+  path = ccs.local_path(MAZDA, tmp_path)
+  path.parent.mkdir(parents=True)
+  shutil.copy(ccs.fetch(MAZDA), path)
+  got, errors = carsegments.cached_stats([MAZDA], tmp_path)
+  assert got == {MAZDA: stats(path)} and errors == {}
+
+  def unread(p):
+    raise RuntimeError("read again")
+  monkeypatch.setattr(carsegments, "stats", unread)
+  assert carsegments.cached_stats([MAZDA], tmp_path) == (got, {})
+  os.utime(path, ns=(0, 0))  # a replaced file: read again
+  assert carsegments.cached_stats([MAZDA], tmp_path) == ({}, {MAZDA: "RuntimeError: read again"})
+
+
 def test_the_download_path_is_required(monkeypatch):
   monkeypatch.delenv("RLOGSCAN_CCS", raising=False)
   with pytest.raises(ValueError, match="no CCS download path"):

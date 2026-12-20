@@ -12,12 +12,17 @@ root, where the segments go, must be given: the argument, else RLOGSCAN_CCS; the
 own layout, <root>/segments/<dongle>/<route>/<segment>/rlog.zst, so an existing local copy of it works as root; a
 file already there is used without asking Hugging Face. An interrupted download resumes.
 
+The index is checked against Hugging Face at most once a day (refresh=True: now). What costs a request or a read
+is cached under <root>/.cache/rlogscan: the download sizes, and (carsegments.cached_stats) each downloaded log's
+stats.
+
 Nothing goes to huggingface_hub's default ~/.cache/huggingface: unless HF_HOME is set, it is set to
 <root>/.cache/huggingface before huggingface_hub is first imported (its file cache, partial downloads and the Xet
 transfer logs then live there). A token for a private fork comes from HF_TOKEN then, not ~/.cache/huggingface/token.
 """
 import json
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import cache
 from pathlib import Path
@@ -26,6 +31,7 @@ from rlogscan import env
 
 REPO = os.environ.get("RLOGSCAN_CCS_REPO", "commaai/commaCarSegments")
 WORKERS = 8  # more parallel downloads get rate-limited (HTTP 429)
+INDEX_MAX_AGE = 24 * 3600  # seconds a checked database.json is used before asking Hugging Face again
 PATHS_PER_REQUEST = 500  # a file listing request of 1000 paths is refused (HTTP 413)
 
 
@@ -50,12 +56,45 @@ def _hf_download(filename: str, root=None) -> Path:
                               cache_dir=hf_home / "hub"))
 
 
+def _cache_file(name: str, root=None) -> Path:
+  return cache_root(root) / ".cache" / "rlogscan" / name
+
+
+def load_cache(name: str, root=None) -> dict:
+  """a JSON cache under <root>/.cache/rlogscan; empty when missing or unreadable"""
+  try:
+    return json.loads(_cache_file(name, root).read_text())
+  except (OSError, ValueError):
+    return {}
+
+
+def save_cache(name: str, data: dict, root=None):
+  """written whole and renamed into place, so a reader never sees half of it"""
+  path = _cache_file(name, root)
+  path.parent.mkdir(parents=True, exist_ok=True)
+  tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+  tmp.write_text(json.dumps(data))
+  tmp.replace(path)
+
+
+def _index(root=None, refresh=False) -> Path:
+  """database.json: the local copy while it was checked against Hugging Face within INDEX_MAX_AGE, else checked
+  (and fetched when changed) now"""
+  path = cache_root(root) / "database.json"
+  if not refresh and path.is_file() and time.time() - path.stat().st_mtime < INDEX_MAX_AGE:
+    return path
+  path = _hf_download("database.json", root)
+  path.touch()  # checked now: an unchanged file keeps its old time otherwise
+  return path
+
+
 @cache
-def database(root=None) -> dict[str, list[str]]:
-  """every platform's segments, under the platform's current name: old names (opendbc's MIGRATION) are merged in"""
+def database(root=None, refresh=False) -> dict[str, list[str]]:
+  """every platform's segments, under the platform's current name: old names (opendbc's MIGRATION) are merged in.
+  The index is asked of Hugging Face at most once in INDEX_MAX_AGE, or now with refresh"""
   env.use_openpilot()
   from opendbc.car.fingerprints import MIGRATION
-  with open(_hf_download("database.json", root)) as f:
+  with open(_index(root, refresh)) as f:
     raw = json.load(f)
   merged: dict[str, list[str]] = {}
   for platform, entries in raw.items():
@@ -64,11 +103,11 @@ def database(root=None) -> dict[str, list[str]]:
   return {platform: list(dict.fromkeys(segments)) for platform, segments in merged.items()}
 
 
-def select(names, root=None) -> dict[str, str]:
+def select(names, root=None, refresh=False) -> dict[str, str]:
   """{segment: platform} for the names, in the index's order: a platform takes all its segments; a dongle, a
   dongle/route or a dongle/route/segment takes the index's segments under it (a segment filed under two platforms
   counts for the first). A name that matches nothing is a KeyError"""
-  db = database(root)
+  db = database(root, refresh)
   platform_of: dict[str, str] = {}
   for platform, segments in db.items():
     for s in segments:
@@ -93,17 +132,23 @@ def downloaded(root=None, file="rlog.zst") -> set[str]:
   return {p.parent.relative_to(base).as_posix() for p in base.glob(f"*/*/*/{file}") if p.is_file()}
 
 
-def sizes(segments, root=None, file="rlog.zst") -> dict[str, int]:
+def sizes(segments, root=None, file="rlog.zst", refresh=False) -> dict[str, int]:
   """each segment's file size in bytes from the dataset's file listing, nothing downloaded; a segment whose file
-  isn't in the dataset is left out"""
-  _hf_home(root)
-  from huggingface_hub import HfApi
-  api, segments, out = HfApi(), list(segments), {}
-  for i in range(0, len(segments), PATHS_PER_REQUEST):
-    paths = [f"segments/{s}/{file}" for s in segments[i:i + PATHS_PER_REQUEST]]
-    for info in api.get_paths_info(REPO, paths, repo_type="dataset"):
-      out[info.path.removeprefix("segments/").removesuffix(f"/{file}")] = info.size
-  return out
+  isn't in the dataset is left out. Sizes once listed are kept in the cache, asked again only with refresh"""
+  name = f"sizes-{file}.json"
+  known = {} if refresh else load_cache(name, root)
+  segments = list(segments)
+  todo = [s for s in segments if s not in known]
+  if todo:
+    _hf_home(root)
+    from huggingface_hub import HfApi
+    api = HfApi()
+    for i in range(0, len(todo), PATHS_PER_REQUEST):
+      paths = [f"segments/{s}/{file}" for s in todo[i:i + PATHS_PER_REQUEST]]
+      for info in api.get_paths_info(REPO, paths, repo_type="dataset"):
+        known[info.path.removeprefix("segments/").removesuffix(f"/{file}")] = info.size
+    save_cache(name, known, root)
+  return {s: known[s] for s in segments if s in known}
 
 
 def local_path(segment: str, root=None, file="rlog.zst") -> Path:
