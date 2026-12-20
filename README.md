@@ -40,7 +40,7 @@ rlogscan check $R --msg CRZ_INFO --src 0                               # Markdow
 export RLOGSCAN_CCS=/data/ccs                                          # or --root: where CCS segments go
 rlogscan ccs list cx5                          # platforms: segments, routes, dongles in the index, downloaded
 rlogscan ccs show MAZDA_CX9_2021 --size        # what it holds; seconds, events, CAN frames of those downloaded
-rlogscan ccs show <dongle> --routes            # a platform, dongle, dongle/route or segment; a row per route
+rlogscan ccs show <dongle> --routes            # a platform, dongle, route or segment; --markdown to paste
 rlogscan ccs segments <dongle/route> --missing # names, one per line (--path for local paths)
 rlogscan ccs download MAZDA_CX9_2021 --n 20 --seed 0   # those not there yet; run again to retry failures
                                                # the index is checked once a day (--refresh: now); sizes and

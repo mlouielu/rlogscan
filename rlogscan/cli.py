@@ -486,6 +486,44 @@ def _route(segment: str) -> str:
   return segment.rsplit("/", 1)[0]
 
 
+def _count(n: int, word: str, markdown=False) -> str:
+  return f"{n if markdown else format(n, ',')} {word}{'' if n == 1 else 's'}"
+
+
+def _duration(seconds: float) -> str:
+  m, s = divmod(round(seconds), 60)
+  h, m = divmod(m, 60)
+  return f"{h} h {m} min" if h else f"{m} min {s} s" if m else f"{seconds:.1f} s"
+
+
+def _cell(v, markdown: bool) -> str:
+  if v is None:
+    return "-"
+  if isinstance(v, float):
+    return f"{v:.1f}" if markdown else f"{v:,.1f}"
+  if isinstance(v, int):
+    return str(v) if markdown else f"{v:,}"
+  return str(v)
+
+
+def _grid(columns, rows, markdown=False, left=1) -> str:
+  """rows of values under their columns: aligned text, the first `left` columns to the left and the numbers to the
+  right with thousands separators, or a Markdown table; None is a dash"""
+  cells = [[_cell(v, markdown) for v in r] for r in rows]
+  if markdown:
+    return "\n".join(["| " + " | ".join(columns) + " |", "|" + "---|" * len(columns)]
+                     + ["| " + " | ".join(r) + " |" for r in cells])
+  widths = [max(len(c), *(len(r[i]) for r in cells)) for i, c in enumerate(columns)]
+
+  def line(r):
+    return "  ".join(c.ljust(w) if i < left else c.rjust(w) for i, (c, w) in enumerate(zip(r, widths, strict=True)))
+  return "\n".join([line(columns), line(["-" * w for w in widths]), *(line(r).rstrip() for r in cells)])
+
+
+def markdown_option(f):
+  return click.option("--markdown", is_flag=True, help="Markdown tables, to paste, not aligned text")(f)
+
+
 def _pick(names, root, n, seed, refresh=False) -> dict[str, str]:
   """{segment: platform} of the names (as ccs.select), in segment order, then the first --n or a --seed sample"""
   import random
@@ -512,21 +550,19 @@ def _match(pattern: str, platform: str) -> bool:
 @ccs_group.command("list")
 @click.argument("pattern", required=False)
 @root_option
+@markdown_option
 @friendly
-def ccs_list(pattern, root, refresh):
+def ccs_list(pattern, root, refresh, markdown):
   """the platforms (PATTERN: those whose name has it, e.g. cx5), each with its segments, routes and dongles in the
-  index and the segments downloaded under --root (Markdown)"""
+  index and the segments downloaded under --root"""
   from rlogscan import ccs
   db, here = ccs.database(root, refresh), ccs.downloaded(root)
   platforms = sorted(p for p in db if pattern is None or _match(pattern, p))
   if not platforms:
     raise click.ClickException(f"no platform of the CCS index matches {pattern!r}")
-  lines = ["| platform | segments | routes | dongles | downloaded |", "|---|---|---|---|---|"]
-  for p in platforms:
-    segments = db[p]
-    lines.append(f"| {p} | {len(segments)} | {len({_route(s) for s in segments})} | "
-                 f"{len({s.split('/')[0] for s in segments})} | {len(here.intersection(segments))} |")
-  click.echo("\n".join(lines))
+  rows = [[p, len(db[p]), len({_route(s) for s in db[p]}), len({s.split("/")[0] for s in db[p]}),
+           len(here.intersection(db[p]))] for p in platforms]
+  click.echo(_grid(["platform", "segments", "routes", "dongles", "downloaded"], rows, markdown))
 
 
 @ccs_group.command("show")
@@ -534,9 +570,10 @@ def ccs_list(pattern, root, refresh):
 @root_option
 @click.option("--routes", is_flag=True, help="a row per route")
 @click.option("--size", is_flag=True, help="the download size too, from the dataset's file listing")
+@markdown_option
 @friendly
-def ccs_show(names, root, refresh, routes, size):
-  """what NAMEs (platforms, dongles, dongle/routes or segments) hold (Markdown): segments, routes and dongles in
+def ccs_show(names, root, refresh, routes, size, markdown):
+  """what NAMEs (platforms, dongles, dongle/routes or segments) hold: segments, routes and dongles in
   the index; of those downloaded, the bytes on disk, seconds, events and CAN frames, read from each log once and
   cached under --root. A segment that fails to read is reported on stderr"""
   from rlogscan import ccs
@@ -555,26 +592,35 @@ def ccs_show(names, root, refresh, routes, size):
   platforms = sorted(set(picked.values()))
   all_routes = sorted({_route(s) for s in picked})
   t = totals(picked)
-  lines = [(f"**{', '.join(names)}** ({', '.join(platforms)}): {len(picked)} segments, {len(all_routes)} routes, "
-            f"{len({s.split('/')[0] for s in picked})} dongles"), "",
-           (f"downloaded: {len(here)} segments, {_size(t['bytes'])}; {t['seconds']:.1f} s, {t['events']} events, "
-            f"{t['frames']} CAN frames")]
+  md = markdown
+  title = ", ".join(names) + ("" if sorted(names) == platforms else f" ({', '.join(platforms)})")
+  facts = [("index", (f"{_count(len(picked), 'segment', md)}, {_count(len(all_routes), 'route', md)}, "
+                     f"{_count(len({s.split('/')[0] for s in picked}), 'dongle', md)}")),
+           ("downloaded", f"{_count(len(here), 'segment', md)}, {_size(t['bytes'])}")]
+  if t["read"]:
+    facts.append(("logged", (f"{t['seconds']:.1f} s" if md else _duration(t["seconds"]))
+                  + f", {_count(t['events'], 'event', md)}, {_count(t['frames'], 'CAN frame', md)}"))
   if size:
     missing = sum(b for s, b in remote.items() if s not in here)
-    lines += ["", f"download size: {_size(sum(remote.values()))}, {_size(missing)} of it not yet here"
-              + (f"; {len(picked) - len(remote)} segments not in the dataset" if len(remote) < len(picked) else "")]
+    facts.append(("download size", f"{_size(sum(remote.values()))}, {_size(missing)} of it not yet here"
+                  + (f"; {_count(len(picked) - len(remote), 'segment', md)} not in the dataset"
+                     if len(remote) < len(picked) else "")))
+  if md:
+    lines = [f"**{title}**", ""] + [f"- {k}: {v}" for k, v in facts]
+  else:
+    width = max(len(k) for k, _ in facts)
+    lines = [title] + [f"  {k.ljust(width)}  {v}" for k, v in facts]
   if routes:
-    lines += ["", "| route | platform | segments | downloaded | seconds | events | CAN frames |"
-              + (" download size |" if size else ""), "|---|---|---|---|---|---|---|" + ("---|" if size else "")]
+    rows = []
     for r in all_routes:
       segments = [s for s in picked if _route(s) == r]
       rt = totals(segments)
-      cells = [r, picked[segments[0]], str(len(segments)), str(sum(s in read for s in segments)),
-               f"{rt['seconds']:.1f}" if rt["read"] else "-", str(rt["events"]) if rt["read"] else "-",
-               str(rt["frames"]) if rt["read"] else "-"]
-      if size:
-        cells.append(_size(sum(remote.get(s, 0) for s in segments)))
-      lines.append("| " + " | ".join(cells) + " |")
+      got = rt["read"] > 0
+      rows.append([r, picked[segments[0]], len(segments), rt["read"], rt["seconds"] if got else None,
+                   rt["events"] if got else None, rt["frames"] if got else None]
+                  + ([_size(sum(remote.get(s, 0) for s in segments))] if size else []))
+    columns = ["route", "platform", "segments", "downloaded", "seconds", "events", "CAN frames"]
+    lines += ["", _grid(columns + (["download size"] if size else []), rows, md, left=2)]
   click.echo("\n".join(lines))
 
 

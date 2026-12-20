@@ -223,34 +223,46 @@ def test_stopgo_reads_the_cameras_close_object_and_the_radars_nearest_track():
 
 
 def test_ccs_list_counts_each_platform(route_dir):
-  out = run("ccs", "list", "cx-5").stdout.splitlines()
   db = ccs.database()
-  assert out[0] == "| platform | segments | routes | dongles | downloaded |"
+  s, here = db["MAZDA_CX5_2022"], ccs.downloaded()
+  counts = [len(s), len({x.rsplit("/", 1)[0] for x in s}), len({x.split("/")[0] for x in s}), len(here.intersection(s))]
+  out = run("ccs", "list", "cx-5", "--markdown").stdout.splitlines()
+  assert out[:2] == ["| platform | segments | routes | dongles | downloaded |", "|---|---|---|---|---|"]
   rows = {r.split(" | ")[0].strip("| "): r for r in out[2:]}
   assert set(rows) == {"MAZDA_CX5", "MAZDA_CX5_2022"}  # cx-5 as cx5, any case
-  s = db["MAZDA_CX5_2022"]
-  here = ccs.downloaded()
-  assert rows["MAZDA_CX5_2022"] == (f"| MAZDA_CX5_2022 | {len(s)} | {len({x.rsplit('/', 1)[0] for x in s})} | "
-                                    f"{len({x.split('/')[0] for x in s})} | {len(here.intersection(s))} |")
+  assert rows["MAZDA_CX5_2022"] == "| MAZDA_CX5_2022 | " + " | ".join(map(str, counts)) + " |"
+  out = run("ccs", "list", "cx-5").stdout.splitlines()  # aligned: numbers to the right, with separators
+  assert out[0].split() == ["platform", "segments", "routes", "dongles", "downloaded"] and set(out[1]) == {"-", " "}
+  assert len({len(line) for line in out}) == 1
+  assert next(r for r in out if r.startswith("MAZDA_CX5_2022 ")).split() == ["MAZDA_CX5_2022",
+                                                                             *(f"{c:,}" for c in counts)]
   assert "no platform of the CCS index matches 'nope'" in run("ccs", "list", "nope", code=1).output
 
 
 def test_ccs_show_reads_the_downloaded_segments(route_dir):
   from rlogscan.carsegments import stats
-  out = run("ccs", "show", ROUTE, "--routes", "--size").stdout
   segments = [s for s in ccs.database()["TOYOTA_RAV4_TSS2"] if s.startswith(ROUTE + "/")]
   here = ccs.downloaded().intersection(segments)  # the route's three test segments, and any others fetched
   assert set(SEGMENTS) <= here
   st = [stats(ccs.local_path(s)) for s in here]
   seconds, events, frames = (sum(x[k] for x in st) for k in ("seconds", "events", "frames"))
-  assert out.startswith(f"**{ROUTE}** (TOYOTA_RAV4_TSS2): {len(segments)} segments, 1 routes, 1 dongles")
-  assert f"downloaded: {len(here)} segments" in out and f"{seconds:.1f} s, {events} events, {frames} CAN frames" in out
   size = sum(ccs.sizes(segments).values())
-  assert f"download size: {size / 1e6:.1f} MB" in out
+  out = run("ccs", "show", ROUTE, "--routes", "--size", "--markdown").stdout
+  assert out.startswith(f"**{ROUTE} (TOYOTA_RAV4_TSS2)**\n\n- index: {len(segments)} segments, 1 route, 1 dongle\n"
+                        f"- downloaded: {len(here)} segments")
+  assert f"- logged: {seconds:.1f} s, {events} events, {frames} CAN frames" in out
+  assert f"- download size: {size / 1e6:.1f} MB" in out
   row = next(line for line in out.splitlines() if line.startswith(f"| {ROUTE} |"))
-  cells = row.strip("| ").split(" | ")
-  assert cells[1:] == ["TOYOTA_RAV4_TSS2", str(len(segments)), str(len(here)), f"{seconds:.1f}", str(events),
-                       str(frames), f"{size / 1e6:.1f} MB"]
+  assert row.strip("| ").split(" | ")[1:] == ["TOYOTA_RAV4_TSS2", str(len(segments)), str(len(here)), f"{seconds:.1f}",
+                                              str(events), str(frames), f"{size / 1e6:.1f} MB"]
+  out = run("ccs", "show", ROUTE, "--routes", "--size").stdout.splitlines()
+  assert out[0] == f"{ROUTE} (TOYOTA_RAV4_TSS2)"
+  assert out[1].split(None, 1) == ["index", f"{len(segments)} segments, 1 route, 1 dongle"]
+  assert out[3].split(None, 1)[1].endswith(f", {events:,} events, {frames:,} CAN frames")
+  row = next(line for line in out if line.startswith(f"{ROUTE}  "))  # the table row, not the title
+  assert row.split() == [ROUTE, "TOYOTA_RAV4_TSS2", str(len(segments)), str(len(here)), f"{seconds:,.1f}",
+                         f"{events:,}", f"{frames:,}", f"{size / 1e6:.1f}", "MB"]
+  assert run("ccs", "show", "TOYOTA_RAV4_TSS2").stdout.splitlines()[0] == "TOYOTA_RAV4_TSS2"  # a platform as is
 
 
 def test_ccs_segments_and_download(route_dir):
