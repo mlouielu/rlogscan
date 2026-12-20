@@ -193,10 +193,12 @@ def test_reads_from_words_on_defaults_missing_structs_and_far_roots():
       k.inputsOK = ok
     events.append(e)
   e = capnp_log.Event.new_message(logMonoTime=3_000_000_000)
-  frames = e.init("can", 3)
+  frames = e.init("can", 4)
   for f, (address, src, dat) in zip(frames, [(0x21B, 0, bytes(range(8))), (0x7FF, 2, b"\x01\x02\x03\x04"),
-                                             (0x123, 128, b"")], strict=True):
-    f.address, f.src, f.dat = address, src, dat
+                                             (0x123, 128, b""), (0x124, 1, None)], strict=True):
+    f.address, f.src = address, src
+    if dat is not None:  # never set: a null pointer, empty data starting nowhere
+      f.dat = dat
   events.append(e)
   raw = b"".join(e.to_bytes() for e in events)
 
@@ -210,9 +212,10 @@ def test_reads_from_words_on_defaults_missing_structs_and_far_roots():
   np.testing.assert_array_equal(a, [[5, 10], [-1, 11], [np.nan, np.nan]])
   np.testing.assert_array_equal(got[1][1], [[1, 1], [0, 1]])
   _, addr, src, dat, length = got[2]
-  np.testing.assert_array_equal(addr, [0x21B, 0x7FF, 0x123])
-  np.testing.assert_array_equal(src, [0, 2, 128])
-  np.testing.assert_array_equal(length, [8, 4, 0])
+  np.testing.assert_array_equal(addr, [0x21B, 0x7FF, 0x123, 0x124])
+  np.testing.assert_array_equal(src, [0, 2, 128, 1])
+  np.testing.assert_array_equal(length, [8, 4, 0, 0])
+  assert dat[3] == 0
   assert dat[1] == 0x04030201 and len(got[3][0]) == 1  # picked keeps 8-byte frames only
   far = far_root(raw)
   assert far != raw

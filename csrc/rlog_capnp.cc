@@ -327,9 +327,11 @@ double direct_value(const Ref &r, const Direct &d) {
   }
 }
 
+// The first 8 bytes, zero-padded. Empty data may start at null (a null pointer read from words), which memcpy must
+// never be given, even for no bytes
 uint64_t first8(capnp::Data::Reader d) {
   uint64_t v = 0;
-  memcpy(&v, d.begin(), d.size() < 8 ? d.size() : 8);
+  if (d.size() > 0) memcpy(&v, d.begin(), d.size() < 8 ? d.size() : 8);
   return v;
 }
 
