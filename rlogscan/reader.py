@@ -27,7 +27,7 @@ import numpy as np
 from rlogscan import env
 
 LIB = Path(__file__).resolve().parent / "_rlog_capnp.so"
-ABI = 4  # csrc/rlog_capnp.cc's rlog_abi()
+ABI = 5  # csrc/rlog_capnp.cc's rlog_abi()
 ALL = "all"
 
 if not LIB.exists():
@@ -49,8 +49,16 @@ native.rlog_fields.restype = ct.c_char_p
 native.rlog_text.argtypes = [ct.c_char_p, ct.c_size_t, ct.c_char_p, ct.c_char_p, ct.c_char_p, ct.c_size_t,
                              ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_size_t, ct.c_void_p]
 native.rlog_text.restype = ct.c_char_p
+native.rlog_fast.argtypes = [ct.c_int]
+native.rlog_fast.restype = ct.c_int
 
 BUILT_CEREAL_HASH = native.rlog_cereal_hash().decode()
+
+
+def read_words(on: bool) -> bool:
+  """whether can, picked and get read simple events straight from their words (the default), or every event through
+  a capnp reader, the reference they are tested against; the previous setting"""
+  return bool(native.rlog_fast(int(on)))
 
 
 def cereal_stale() -> str | None:
