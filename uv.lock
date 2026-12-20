@@ -221,6 +221,16 @@ wheels = [
 ]
 
 [[package]]
+name = "comma-deps-capnproto"
+version = "1.0.1.post116"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/9f/2a/7b027ad0a9a3e8b50cf169644d995600df424883c48a533570841be01f82/comma_deps_capnproto-1.0.1.post116-py3-none-macosx_11_0_arm64.whl", hash = "sha256:376d066aaeab7592e2921f926172108257db6ef2f144d4159e5fc51017c17bfa", size = 2404541, upload-time = "2026-12-01T23:25:41.841Z" },
+    { url = "https://files.pythonhosted.org/packages/46/21/cfcc4039c2509856b6ad4169cc3ca5e0ddcf44b638caf7dca000260a51dd/comma_deps_capnproto-1.0.1.post116-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:8f79245df58c8d2aaea7968364b38ecc1130346f9280e147d17554be46b90865", size = 2503503, upload-time = "2026-12-01T23:25:45.775Z" },
+    { url = "https://files.pythonhosted.org/packages/56/1b/8b16b7da68ee7d3555df46ece4ede58d1be09b08a1f14ad89270b779c99f/comma_deps_capnproto-1.0.1.post116-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:e8b34ed809babea005cc0997933e742d1bdc7cc234d644f4a95c3522a96bbe6b", size = 2587833, upload-time = "2026-12-01T23:25:49.718Z" },
+]
+
+[[package]]
 name = "docutils"
 version = "0.22.4"
 source = { registry = "https://pypi.org/simple" }
@@ -877,6 +887,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "click" },
+    { name = "comma-deps-capnproto" },
     { name = "huggingface-hub" },
     { name = "numpy" },
     { name = "pycapnp" },
@@ -900,6 +911,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "click", specifier = ">=8.1" },
+    { name = "comma-deps-capnproto" },
     { name = "huggingface-hub", specifier = ">=0.23" },
     { name = "numpy", specifier = ">=2.0" },
     { name = "pycapnp", specifier = ">=2.3" },

@@ -34,13 +34,10 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: venv
+      - name: venv and reader
         run: |
           uv sync --group test
-          uv pip install --python .venv comma-deps-capnproto  # the capnproto openpilot vendors: capnpc, headers, libs
-
-      - name: build the reader
-        run: .venv/bin/python build.py --gen-cereal
+          .venv/bin/rlogscan build
 
       - uses: actions/cache@v4
         with:

@@ -9,19 +9,25 @@ from the command line or Python.
 ## Quick start
 
 ```sh
-# an openpilot checkout, and where commaCarSegments downloads go
-export OPENPILOT_ROOT=~/openpilot RLOGSCAN_CCS=~/ccs
+# openpilot, with its opendbc: rlogscan reads with its cereal and DBCs
+git clone --depth 1 https://github.com/commaai/openpilot.git
+git -C openpilot submodule update --init --depth 1 opendbc_repo
 
-# build, then put rlogscan on the PATH
-uv sync && uv pip install --python .venv comma-deps-capnproto
-.venv/bin/python build.py --gen-cereal && source .venv/bin/activate
+# rlogscan inside it, where it finds openpilot
+git clone https://github.com/mlouielu/rlogscan openpilot/rlogscan
+cd openpilot/rlogscan
 
-# one public CX-5 segment
-rlogscan ccs download MAZDA_CX5_2022 --n 1 --seed 0
+# build the reader
+uv run rlogscan build
+
+# one public CX-5 segment, into ~/ccs
+uv run rlogscan ccs download MAZDA_CX5_2022 --n 1 --root ~/ccs
 
 # its rate, gaps and each signal's values
-rlogscan check ccs:MAZDA_CX5_2022 --msg CRZ_CTRL --src 0 --no-download
+uv run rlogscan check ccs:MAZDA_CX5_2022 --msg CRZ_CTRL --src 0 --no-download --root ~/ccs
 ```
+
+Have an openpilot checkout already, a fork or a built one? Clone rlogscan into it instead.
 
 ## Prerequisites
 
@@ -32,26 +38,21 @@ rlogscan check ccs:MAZDA_CX5_2022 --msg CRZ_CTRL --src 0 --no-download
 ## Build and install
 
 ```sh
-# the venv, with the rlogscan command in .venv/bin
-uv sync
+# the venv, cereal's C++ if openpilot hasn't been built, then the reader
+uv run rlogscan build
 
-# capnproto: its capnpc, headers and libraries
-uv pip install --python .venv comma-deps-capnproto
-
-# cereal's C++ into the checkout, then the reader
-.venv/bin/python build.py --gen-cereal
-
-# the checkout and the build it found
-.venv/bin/rlogscan info
+# the openpilot checkout, and whether the reader is up to date with it
+uv run rlogscan info
 ```
 
-In an openpilot you already build with scons, `$OPENPILOT_ROOT/.venv/bin/python build.py` uses its generated C++
-instead. See [Install](docs/install.md).
+rlogscan looks for openpilot in the directories above it; anywhere else, set `OPENPILOT_ROOT`. `uv run rlogscan`
+runs the CLI, or activate `.venv` to run `rlogscan` directly. See [Install](docs/install.md).
 
 ## When to rebuild
 
-Rerun `build.py` when openpilot's cereal schema changes (the reader warns on import, and `rlogscan info` exits 1),
-or when rlogscan's reader in `csrc/` does (an `ImportError` says so). DBC changes need no rebuild.
+Rerun `uv run rlogscan build` when openpilot's cereal schema changes, or rlogscan's reader in `csrc/` does. Every
+command then warns `... changed since the reader was built: run rlogscan build`, and `rlogscan info` says what is out
+of date and exits 1. DBC changes need no rebuild.
 
 ## How-to
 
@@ -146,16 +147,40 @@ t, speed = tab["t"], tab["SPEED"]
 </tr>
 </table>
 
-| One segment, best of 5 | LogReader | rlogscan | |
-|---|---|---|---|
-| an event's field (`carState.vEgo`) | 0.161 s | 0.030 s | 5× |
-| a CAN signal, through `Route` | 0.758 s, with CANParser | 0.044 s | 17× |
-| a CAN signal, through `Log.can()` and `decode` | 0.758 s, with CANParser | 0.033 s | 23× |
-
-Timed on segment 1 of openpilot's public demo route, `5beb9b58bd12b691/0000010a--a51155e496`: a full rlog of 60 s,
-83,323 events and 424,673 CAN frames, read for `BrakeSysFeatures.Veh_V_ActlBrk`. Both sides give the same values,
-and the tests compare them. LogReader is still the tool for routes by name from comma connect, and for whole message
+Both give the same values, and the tests compare them; rlogscan is 13 to 50 times faster on CAN (see
+[Benchmark](#benchmark)). LogReader is still the tool for routes by name from comma connect, and for whole message
 objects. See [Coming from LogReader](docs/python.md#coming-from-logreader).
+
+## Benchmark
+
+`bench/vs_logreader.py` reads each segment both ways, LogReader (with opendbc's CANParser for CAN) and rlogscan,
+checks that every value agrees, and times them:
+
+```sh
+# 100 CX-5 segments from commaCarSegments, sampled with seed 0
+uv run bench/vs_logreader.py ccs:MAZDA_CX5_2022 --root ~/ccs
+```
+
+```text
+100 segments of 93 routes, 135 MB of rlog.zst; `ENGINE_DATA` through mazda_2017, bus 0
+
+| task | LogReader | rlogscan | faster | values agree |
+|---|---|---|---|---|
+| `pandaStates.voltage` | 1.96 s | 1.30 s | 2× | 100 of 100 segments |
+| every CAN frame | 52.05 s | 1.05 s | 50× | 100 of 100 segments |
+| `ENGINE_DATA.SPEED` | 50.04 s | 1.19 s | 42× | 100 of 100 segments |
+| `ENGINE_DATA.SPEED`, 8 threads | 50.04 s | 0.34 s | 146× | |
+```
+
+Each task reads each segment from its file, one after another; the last row reads them on 8 threads, which run in
+parallel because rlogscan's reader and zstd release the GIL. A commaCarSegments log is mostly CAN. A drive's full
+rlog has every service: on segment 1 of openpilot's public demo route (`5beb9b58bd12b691/0000010a--a51155e496`,
+83,323 events), `carState.vEgo` is 7 times faster, every CAN frame 22 times and a CAN signal 13 times.
+
+```sh
+# any rlogs, with an event and a CAN signal of their car
+uv run bench/vs_logreader.py rlog.zst --event carState --field vEgo --msg BrakeSysFeatures --signal Veh_V_ActlBrk
+```
 
 ## License
 

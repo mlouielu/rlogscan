@@ -10,6 +10,8 @@ requires-python = ">= 3.12"
 # opendbc and cereal come from the openpilot checkout (OPENPILOT_ROOT), not from here
 dependencies = [
   "click >= 8.1",
+  # building the reader (rlogscan build): capnproto's capnpc, headers and libraries, as openpilot vendors them
+  "comma-deps-capnproto",
   # CCS downloads; 0.23 is the first with local_dir downloads that keep the repo's layout and resume
   "huggingface-hub >= 0.23",
   "numpy >= 2.0",

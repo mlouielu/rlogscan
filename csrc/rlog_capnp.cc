@@ -12,11 +12,12 @@
 //   rlog_picked   only the (src, address) pairs asked for, 8-byte frames
 //   rlog_fields   any Event member's fields by name, down a path of struct / list fields (the dynamic API)
 //   rlog_text     a Text field by name, down such a path
-//   rlog_cereal_hash  the hash of the cereal C++ this was built from (RLOGSCAN_CEREAL_HASH, set by build.py)
+//   rlog_cereal_hash  the hash of the cereal C++ this was built from (RLOGSCAN_CEREAL_HASH, set by rlogscan build)
+//   rlog_source_hash  the hash of csrc/ it was built from (RLOGSCAN_SOURCE_HASH, set by rlogscan build)
 //   rlog_fast     reads from words on or off
 //   rlog_abi      the version of these signatures
 //
-// Build: see build.py
+// Build: rlogscan build (rlogscan/build.py)
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -33,6 +34,9 @@
 
 #ifndef RLOGSCAN_CEREAL_HASH
 #define RLOGSCAN_CEREAL_HASH "unknown"
+#endif
+#ifndef RLOGSCAN_SOURCE_HASH
+#define RLOGSCAN_SOURCE_HASH "unknown"
 #endif
 
 namespace {
@@ -460,6 +464,8 @@ void each_row(const unsigned char *buf, size_t bytes, const Path &p, F &&row, G 
 extern "C" {
 
 const char *rlog_cereal_hash() { return RLOGSCAN_CEREAL_HASH; }
+
+const char *rlog_source_hash() { return RLOGSCAN_SOURCE_HASH; }
 
 // bumped on every change of these functions' signatures, so reader.py refuses a stale build instead of crashing
 int rlog_abi() { return 5; }

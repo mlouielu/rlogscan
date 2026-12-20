@@ -62,6 +62,18 @@ def cereal_hash() -> str:
   return h.hexdigest()
 
 
+def reader_source_hash() -> str | None:
+  """sha256 over the reader's C++ sources (csrc/), names included; None where they aren't (an installed package)"""
+  sources = sorted((REPO / "csrc").glob("*.[ch]*"))
+  if not sources:
+    return None
+  h = hashlib.sha256()
+  for p in sources:
+    h.update(p.name.encode() + b"\0")
+    h.update(p.read_bytes())
+  return h.hexdigest()
+
+
 @cache
 def git_commit(repo: Path) -> str | None:
   """HEAD of the repo, once per process: the opendbc code a process runs is what it imported, whatever the checkout

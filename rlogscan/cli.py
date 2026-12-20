@@ -1,6 +1,7 @@
 """rlogscan command line.
 
   rlogscan info                                   the openpilot checkout, and whether the reader's build matches it
+  rlogscan build [--gen-cereal] [--cxx clang++]   the reader, against that checkout: after cereal or csrc/ changes
   rlogscan dump    TARGET --msg CRZ_INFO [--src 0] [--where "STOPPING == 1"] [--field ACCEL_CMD ...]
   rlogscan dump    TARGET --event carState --field vEgo --field aEgo
   rlogscan runs    TARGET --msg CRZ_INFO --where "STOPPING == 1"
@@ -66,16 +67,41 @@ def info():
     raise SystemExit(1) from None
   click.echo(f"openpilot: {root} ({env.git_commit(root) or 'no git'})")
   click.echo(f"opendbc:   {env.opendbc_root()} ({env.git_commit(env.opendbc_root()) or 'no git'})")
-  click.echo(f"cereal:    {env.cereal_hash()[:12]} ({env.cereal_gen()})")
   try:
-    from rlogscan import reader
+    click.echo(f"cereal:    {env.cereal_hash()[:12]} ({env.cereal_gen()})")
+  except OSError:
+    click.echo(f"cereal:    not generated in {env.cereal_gen()}: rlogscan build generates it")
+  try:
+    with warnings.catch_warnings():  # its out-of-date warning: said below
+      warnings.simplefilter("ignore")
+      from rlogscan import reader
   except ImportError as e:
     click.echo(f"reader:    {e}")
     raise SystemExit(1) from None
-  stale = reader.cereal_stale()
-  click.echo(f"reader:    {reader.LIB} (cereal {reader.BUILT_CEREAL_HASH[:12]}){': ' + stale if stale else ''}")
+  stale = reader.stale()
+  built = f"cereal {reader.BUILT_CEREAL_HASH[:12]}, source {reader.BUILT_SOURCE_HASH[:12]}"
+  click.echo(f"reader:    {reader.LIB} ({built})")
+  for why in stale:
+    click.echo(f"           out of date: {why}")
+  click.echo("           run rlogscan build" if stale else "           up to date")
   if stale:
     raise SystemExit(1)
+
+
+@main.command()
+@click.option("--cxx", default="g++", show_default=True, help="the C++ compiler")
+@click.option("--gen-cereal", is_flag=True, help="regenerate cereal's C++, as openpilot's scons does")
+def build(cxx, gen_cereal):
+  """build the reader against the openpilot checkout, generating cereal's C++ first if it hasn't been"""
+  import subprocess
+
+  from rlogscan.build import OUT
+  from rlogscan.build import build as run
+  try:
+    cereal_hash = run(cxx, gen_cereal, echo=lambda s: click.echo(s, err=True))
+  except (RuntimeError, subprocess.CalledProcessError) as e:
+    raise click.ClickException(str(e)) from None
+  click.echo(f"built {OUT} (cereal {cereal_hash[:12]})")
 
 
 # ***** arguments *****
