@@ -1,11 +1,13 @@
 """Stop and go on a route: each stop found, its chain of milestones timed, and a card per stop to read it by.
 
-  stops = find_stops(route)                    # [{"t0", "t1", "segment", ...}], from carState
   data = load(route)                           # every signal the cards read, each segment read once
+  stops = find_stops(route, data.series)       # [{"t0", "t1", "segment", ...}], from carState
   card = describe(stop, data)                  # milestones, the go and its wavers, who launched, delays, flags
   page, cards = view(route)                    # the stopgo page: a summary table, then a card per stop
 
-A stop is a stretch of carState.standstill, joined across segment boundaries. Its card answers three questions:
+A stop is a stretch of carState.standstill, joined across segment boundaries. A log without carState (a
+commaCarSegments one, CAN only) gets standstill, speed, gas and brake from CAN as the car port reads them, so stock
+cruise's stops, held and launched by the radar, read the same way. A stop's card answers three questions:
 who held the car and from when; who asked to go, when, and whether the request wavered (shouldStop going back up
 before the car moved); and how long each link took from that request to the car moving, a late or missing link
 marked. openpilot's milestones (the planner, long control, the driver, cruise) are the same on every car; a brand's
@@ -131,8 +133,17 @@ BRAND_ROWS = {
 }
 BRAND_MILESTONES = {
   "MAZDA": {
-    "stop_bits": Can("CRZ_INFO", "STOPPING", 128),
-    "pulse": Can("CRZ_INFO", "RESUME_UNLATCHING", 128),
+    # by sender: openpilot's frames, and the radar's own (stock cruise, or openpilot's stops it plans itself)
+    "stop_bits": {"openpilot": Can("CRZ_INFO", "STOPPING", 128), "radar": Can("CRZ_INFO", "STOPPING", 0)},
+    "pulse": {"openpilot": Can("CRZ_INFO", "RESUME_UNLATCHING", 128), "radar": Can("CRZ_INFO", "RESUME_UNLATCHING", 0)},
+    "cruise": Can("CRZ_CTRL", "CRZ_ACTIVE", 0),
+    # a log without carState (commaCarSegments): carState's stop fields read from CAN as the car port reads them
+    "car_state": {
+      STANDSTILL: (Can("ENGINE_DATA", "SPEED", 0), lambda v: v <= 0.1),
+      V_EGO: (Can("ENGINE_DATA", "SPEED", 0), lambda v: v / 3.6),
+      GAS: (Can("ENGINE_DATA", "PEDAL_GAS", 0), lambda v: v > 0),
+      BRAKE: (Can("PEDALS", "BRAKE_ON", 0), lambda v: v == 1),
+    },
     "radar": Frames("CRZ_INFO", 0),
     "radar_error": Can("CRZ_INFO", "ERROR_STATUS", 0),
     "uds": Uds(0x764, 128),
@@ -216,8 +227,10 @@ def load(route) -> Data:
     notes.append(f"no CAN rows for {brand or 'this car'}: openpilot's own only")
   labels: dict = {}
   tables: dict = {}
-  for r in rows:
-    s = r.source
+  car_state = {e: f for e, f in BRAND_MILESTONES.get(brand, {}).get("car_state", {}).items() if e not in series}
+  for s in [r.source for r in rows] + [c for c, _ in car_state.values()]:
+    if s in series:
+      continue
     if isinstance(s, Uds):
       series[s] = _uds(route, s)
       continue
@@ -246,6 +259,13 @@ def load(route) -> Data:
       names = value_names(source).get((address, s.signal))
       if names:
         labels[s] = names
+  derived = [e for e, (c, fn) in car_state.items() if c in series]
+  for e in derived:
+    c, fn = car_state[e]
+    series[e] = (series[c][0], fn(series[c][1]).astype(float))
+  if derived:
+    notes = [n for n in notes if n not in {f"not in this log: {e.name}" for e in derived}]
+    notes.append("no carState: " + ", ".join(e.field for e in derived) + " read from CAN as the car port does")
   return Data(series, labels, brand, [seg.start for seg in route.segments], [seg.name for seg in route.segments],
               notes)
 
@@ -375,27 +395,29 @@ def describe(stop: dict, data: Data) -> dict:
   latched = pulse = releasing = None
   m = BRAND_MILESTONES.get(data.brand)
   if m:
-    on = add(_last(_edges(g(m["stop_bits"]), t0 - 15, t0 + 2)), "stop bits on", "openpilot")
-    if on is not None:
-      add(_first(_edges(g(m["stop_bits"]), on, t1 + 3, up=False)), "stop bits off", "openpilot")
+    for who, bits in m["stop_bits"].items():
+      on = add(_last(_edges(g(bits), t0 - 15, t0 + 2)), "stop bits on", who)
+      if on is not None:
+        add(_first(_edges(g(bits), on, t1 + 3, up=False)), "stop bits off", who)
     latched = add(_first(_edges(g(m["hold"]), t0, t1, to=m["hold_latched"])), "body latched (HOLDING)", "body")
     flicker = _edges(g(m["hold"]), t0 - 2, latched if latched is not None else t1, to=m["hold_releasing"])
     if len(flicker) > 1:
       flags.append(f"hold state flickered {len(flicker)} times before latching")
-    pulses = _edges(g(m["pulse"]), go if go is not None else t0, t1 + 1)
-    pulse = _first(pulses)
-    if pulse is not None:
-      tt, vv = g(m["pulse"])
-      frames = int(((tt >= pulse) & (tt <= pulse + 1) & (vv > 0)).sum())
-      add(pulse, f"unlatch pulse ({frames} frames)", "openpilot")
+    for who, bits in m["pulse"].items():
+      pulses = _edges(g(bits), go if go is not None else t0, t1 + 1)
+      if pulses:
+        tt, vv = g(bits)
+        frames = int(((tt >= pulses[0]) & (tt <= pulses[0] + 1) & (vv > 0)).sum())
+        add(pulses[0], f"unlatch pulse ({frames} frames)", who)
+        pulse = pulses[0] if pulse is None else min(pulse, pulses[0])  # the first, from either sender
       if len(pulses) > 1:
-        flags.append(f"{len(pulses)} unlatch pulses")
+        flags.append(f"{len(pulses)} unlatch pulses from the {who}")
     if latched is not None:
       releasing = add(_first(_edges(g(m["hold"]), latched, t1 + 1, to=m["hold_releasing"])), "body releasing", "body")
       if releasing is not None:
         add(_first(_edges(g(m["hold"]), releasing, t1 + 2, to=m["hold_idle"])), "body idle", "body")
       if pulse is None and ended:
-        add(releasing if releasing is not None else t1, "no unlatch pulse sent", "openpilot", bad=True)
+        add(releasing if releasing is not None else t1, "no unlatch pulse sent", "either sender", bad=True)
         flags.append("no unlatch pulse")
     uds = g(m["uds"])
     silenced = _first(_where(uds, t0 - 15, t1, lambda v: v == 2))
@@ -425,20 +447,22 @@ def describe(stop: dict, data: Data) -> dict:
       if len(changed):
         seq = [normal] + x[changed].tolist()  # from the usual status, whatever the window opened on
         flags.append(f"radar error status {' → '.join(map(str, seq))}")
-    if g(m["stop_bits"]) is not None and g(m["pulse"]) is not None:
-      tt, vv = g(m["pulse"])
-      ts, vs = g(m["stop_bits"])
+    for who in m["stop_bits"]:
+      if g(m["stop_bits"][who]) is None or g(m["pulse"][who]) is None:
+        continue
+      tt, vv = g(m["pulse"][who])
       w = (tt >= t0 - 6) & (tt <= t1 + 3) & (vv > 0)
-      if w.any() and (np.array([_at((ts, vs), x) for x in tt[w]]) > 0).any():
-        flags.append("stop bits and unlatch pulse in the same frame")
+      if w.any() and (np.array([_at(g(m["stop_bits"][who]), x) for x in tt[w]]) > 0).any():
+        flags.append(f"stop bits and unlatch pulse in the same frame from the {who}")
     delays["standstill → body latched"] = None if latched is None else latched - t0
     delays["go → pulse"] = None if go is None or pulse is None else pulse - go
     delays["go → body releasing"] = None if go is None or releasing is None else releasing - go
 
   delays["go → accel > 0"] = None if go is None or accel is None else accel - go
   delays["go → moving"] = t1 - go if ended and go is not None else None
-  held_until = min(x for x in (go, gas, end_active, t1) if x is not None)  # past it the car may be launched
-  if _where(g(V_EGO), (latched if latched is not None else t0) + 0.5, held_until, lambda v: v > 0.1):
+  # from the go, the gas, the body releasing or the car moving on, the car may be launched: up to, not at, the first
+  held_until = min(x for x in (go, gas, end_active, releasing, t1) if x is not None)
+  if _where(g(V_EGO), (latched if latched is not None else t0) + 0.5, held_until - 1e-6, lambda v: v > 0.1):
     flags.append("creep: moving while held")
   if wavers:
     flags.append(f"go wavered {len(wavers)} time{'s' * (len(wavers) != 1)}")
@@ -453,6 +477,8 @@ def describe(stop: dict, data: Data) -> dict:
     launched = "the driver's gas"
   elif _at(g(LONG_ACTIVE), t1) > 0:
     launched = "openpilot"
+  elif g(LONG_ACTIVE) is None and m and _at(g(m["cruise"]), t1) > 0:
+    launched = "stock cruise"
   else:
     launched = "the driver (not engaged)"
   ms.sort(key=lambda x: x.t)
@@ -475,7 +501,7 @@ def sentence(k: int, stop: dict, card: dict, data: Data) -> str:
   if go is not None:
     parts.append(f"go asked by the planner at +{go - t0:.2f} s"
                  + (f", wavered {card['wavers']} time{'s' * (card['wavers'] != 1)}" if card["wavers"] else ""))
-  elif stop["ended"]:
+  elif stop["ended"] and data.get(SHOULD_STOP) is not None:  # a log without the planner says nothing of it
     parts.append("the planner never asked to go")
   launched = f"launched by {card['launched_by']}"
   if card["launched_by"] == "the driver's gas" and go is not None:
@@ -504,11 +530,14 @@ def _hold(t: np.ndarray) -> float | None:
   return 5 * float(t[-1] - t[0]) / (len(t) - 1)
 
 
-def _values(v: np.ndarray) -> list:
-  """a state's values other than 0 over the whole route, in order: each its own colour, the same on every card;
-  none past the 8 colours there are"""
+def _values(v: np.ndarray, labels: dict | None = None) -> list:
+  """a state's values other than 0, in order, each its own colour: its value table's, the same on every page, or
+  else the route's, the same on every card; none past the 8 colours there are"""
   v = np.asarray(v, np.float64)
-  values = np.unique(v[~np.isnan(v) & (v != 0)])
+  if labels:
+    values = np.array(sorted(k for k in labels if k != 0), np.float64)
+  else:
+    values = np.unique(v[~np.isnan(v) & (v != 0)])
   return _numbers(values) if len(values) <= 8 else []
 
 
@@ -527,7 +556,7 @@ def _chart(name: str, anchor_name: str, anchor: float, a: float, b: float, data:
       labels = r.labels or data.labels.get(r.source) or {}
       rows.append({"label": r.label, "raw": r.source.name, "kind": r.kind, "t": _numbers(t[i0:i1] - anchor),
                    "v": _numbers(v[i0:i1]), "hold": _hold(t), "labels": {str(k): n for k, n in labels.items()},
-                   "values": _values(v) if r.kind == "state" else []})
+                   "values": _values(v, labels) if r.kind == "state" else []})
     if rows:
       groups.append({"group": group, "rows": rows})
   marks = [{"n": n, "t": m.t - anchor, "label": m.what, "bad": m.bad} for n, m in enumerate(card["milestones"], 1)

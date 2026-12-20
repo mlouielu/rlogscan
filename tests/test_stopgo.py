@@ -74,8 +74,8 @@ def mazda_stop(gas=None, pulse=True):
     stopgo.LONG_STATE: steps((0, 1), (4.9, 2), (12.1, 3)), stopgo.LONG_ACTIVE: steps((0, 1)),
     stopgo.A_TARGET: steps((0, -0.5), (11.9, 0.3)), stopgo.ACCEL: steps((0, -0.5), (12.1, 0.2)),
     stopgo.GAS: steps(*([(gas, 1)] if gas else [])), stopgo.BRAKE: steps(), stopgo.CRUISE: steps((0, 1)),
-    m["stop_bits"]: steps((4.85, 1), (8.0, 0)),
-    m["pulse"]: steps(*([(12.5, 1), (12.6, 0)] if pulse else [])),
+    m["stop_bits"]["openpilot"]: steps((4.85, 1), (8.0, 0)),
+    m["pulse"]["openpilot"]: steps(*([(12.5, 1), (12.6, 0)] if pulse else [])),
     m["hold"]: steps((0, 2), (8.0, 3), (12.6, 5), (12.8, 2)),
     m["uds"]: (np.array([5.3, 5.8, 12.7]), np.array([2.0, 3.0, 1.0])),
     m["radar"]: (T[(T < 5.3) | (T >= 12.8)], np.ones(int(((T < 5.3) | (T >= 12.8)).sum()))),
@@ -127,3 +127,5 @@ def test_a_charts_state_rows_carry_the_routes_values_for_their_colours():
   assert rows[stopgo.STANDSTILL.name]["values"] == [1]
   assert rows[stopgo.V_EGO.name]["values"] == []  # a line
   assert stopgo._values(np.arange(10.0)) == []  # more values than colours
+  names = {1: "INIT", 2: "IDLE", 3: "HOLDING", 5: "RELEASING"}
+  assert stopgo._values(np.array([2.0, 3.0]), names) == [1, 2, 3, 5]  # a value table's: the same on every page
