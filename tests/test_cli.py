@@ -180,6 +180,31 @@ def test_stopgo_loads_the_cars_can_with_value_names(route_dir, tmp_path):
                                                 code=2).output
 
 
+def test_stopgo_charts_the_launch_to_after_or_the_next_stop_with_each_partys_cruise(tmp_path):
+  """the launch charted --after s past the go (25 by default), cut at the next stop's standstill when that comes
+  sooner; the PCM's and the radar's cruise each a row, their states named"""
+  from rlogscan.stopgo import view
+  r = Route([ccs.fetch(STOCK_MRCC)])
+  def ends(after):
+    cards = view(r, after=after)[1]
+    return [round(c["stop"]["t0"] + c["charts"][-1]["offset"] + c["charts"][-1]["b"], 2) for c in cards], cards
+
+  (first, _), cards = ends(25.0)
+  t0s, t1s = [c["stop"]["t0"] for c in cards], [c["stop"]["t1"] for c in cards]
+  assert first == round(t1s[0] + 25, 2) < t0s[1]  # a 0.3 s stop: one chart, to 25 s past moving
+  assert ends(40.0)[0][0] == round(t0s[1], 2)  # 40 s would run into the next stop: cut at its standstill
+  last = cards[1]["charts"][-1]
+  assert (last["name"], last["a"], last["b"]) == ("Launch", -1.5, 25.0)
+  assert view(r, after=5.0)[1][1]["charts"][-1]["b"] == 5.0
+  rows = {row["label"]: row for g in last["groups"] if g["group"] == "Cruise" for row in g["rows"]}
+  assert rows["PCM cruise"]["raw"] == "PEDALS.ACC_ACTIVE (src 0)" and rows["PCM cruise"]["labels"]["1"] == "engaged"
+  assert rows["radar MRCC"]["labels"] == {"0": "standby", "1": "engaged"} and "radar: set allowed" in rows
+  assert rows["openpilot's ACC active"]["t"] == []  # stock cruise: openpilot sends no CRZ_INFO, all "no frames"
+  out = tmp_path / "s.html"
+  run("stopgo", ccs.local_path(STOCK_MRCC), "--after", "8", "--out", out)
+  assert "--after" in run("stopgo", ccs.local_path(STOCK_MRCC), "--after", "0", "--out", out, code=2).output
+
+
 def test_stopgo_of_the_radar_alone_holding_and_launching(tmp_path):
   """stock cruise: the radar's own stop bits through the stop, the body latching, the radar's unlatch pulse"""
   from rlogscan.stopgo import describe, find_stops, load

@@ -406,7 +406,7 @@ function draw(ch) {
   ch.cursor = locked !== null ? (lockedHere ? locked : null) : ch.hover;  // the time read: locked wins
   for (const grp of ch.groups) for (const r of grp.rows) {
     const i = ch.cursor === null ? -1 : frameAt(r, ch.cursor);
-    r.valueEl.textContent = ch.cursor === null ? "" : i < 0 ? "-" : named(r, r.v[i]);
+    r.valueEl.textContent = ch.cursor === null ? "" : i < 0 ? "no frames" : named(r, r.v[i]);
     r.atEl.textContent = i < 0 ? "" : signed(r.t[i]);
     const slot = i < 0 ? undefined : r.slot[String(r.v[i])];
     r.swatchEl.style.background = slot ? tint(slot) : "transparent";

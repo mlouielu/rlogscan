@@ -25,7 +25,8 @@ import numpy as np
 
 GAS_BEFORE_RESUME = 1.0  # s: gas pressed this close before the car moves is the driver resuming
 STOP_WINDOW = (-6.0, 7.0)  # s around the standstill
-LAUNCH_WINDOW = (-1.5, 3.0)  # s around the go
+LAUNCH_BEFORE = 1.5  # s before the go
+AFTER_GO = 25.0  # s after the go, by default: long enough to see the radar back and openpilot rejoin
 SHORT_STOP = 8.0  # s: a stop shorter than this gets one chart, standstill to moving
 SILENCED_AGAIN = 3.0  # s: the radar silenced again this soon after its release is flagged
 
@@ -126,19 +127,30 @@ BRAND_ROWS = {
     Row("Driver", "RES button", Can("CRZ_BTNS", "RES", 0), "state"),
     Row("Driver", "SET+ button", Can("CRZ_BTNS", "SET_P", 0), "state"),
     Row("Driver", "SET- button", Can("CRZ_BTNS", "SET_M", 0), "state"),
+    Row("Driver", "CANCEL button", Can("CRZ_BTNS", "CAN_OFF", 0), "state"),
     Row("openpilot on the wire", "accel sent", Can("CRZ_INFO", "ACCEL_CMD", 128), "line"),
     Row("openpilot on the wire", "radar session", Uds(0x764, 128), "events", UDS_NAMES),
+    Row("openpilot on the wire", "CANCEL sent", Can("CRZ_BTNS", "CAN_OFF", 128), "state"),
+    Row("openpilot on the wire", "RES sent", Can("CRZ_BTNS", "RES", 128), "state"),
+    Row("openpilot on the wire", "SET+ sent", Can("CRZ_BTNS", "SET_P", 128), "state"),
     Row("Radar", "frames arriving", Frames("CRZ_INFO", 0), "state"),
     Row("Radar", "error status", Can("CRZ_INFO", "ERROR_STATUS", 0), "state"),
     Row("Radar", "accel it sends", Can("CRZ_INFO", "ACCEL_CMD", 0), "line"),
     Row("Radar", "nearest track (m)", Raw("nearest_track", (0x361, 0x362, 0x363, 0x364), 0), "line"),
     Row("Radar", "camera close object n", Raw("close_object", (0x21D,), 2), "line", zero=False),
     Row("Cruise", "cruise active (CAN)", Can("CRZ_CTRL", "CRZ_ACTIVE", 0), "state"),
+    # who has a cruise engaged, each party apart: a sender that is silent is a gap, one talking but not engaged a
+    # pale "standby", so the radar silenced for a stop and back after the launch reads off the row
+    Row("Cruise", "PCM cruise", Can("PEDALS", "ACC_ACTIVE", 0), "state", {0: "off", 1: "engaged"}),
+    Row("Cruise", "radar MRCC", Can("CRZ_INFO", "ACC_ACTIVE", 0), "state", {0: "standby", 1: "engaged"}),
+    Row("Cruise", "radar: set allowed", Can("CRZ_INFO", "ACC_SET_ALLOWED", 0), "state", {0: "no", 1: "allowed"}),
+    Row("Cruise", "openpilot's ACC active", Can("CRZ_INFO", "ACC_ACTIVE", 128), "state",
+        {0: "standby", 1: "engaged"}),
     # CRZ_INFO as openpilot sends it and as the radar does, each field in a pair: a stop only one sender carries the
     # bits for stands out, right above the body's answer
     *[Row("Hold asked, by sender", f"{label} ({who})", Can("CRZ_INFO", signal, src), "state")
       for label, signal in [("stop bits", "STOPPING"), ("stop bits 2", "STOPPING_2"),
-                            ("unlatch pulse", "RESUME_UNLATCHING"), ("ACC active", "ACC_ACTIVE")]
+                            ("unlatch pulse", "RESUME_UNLATCHING")]
       for who, src in [("openpilot", 128), ("radar", 0)]],
     Row("Body", "hold state", Can("EPB", "HOLD_STATE", 0), "state"),
     Row("Body", "brake hold", Can("GEAR", "BRAKE_HOLD", 0), "state"),
@@ -647,8 +659,9 @@ def _seconds(x):
   return "-" if x is None else f"{x:.2f} s"
 
 
-def view(route, title: str | None = None) -> tuple[str, list[dict]]:
-  """the stopgo page of a route, and its cards (each stop with its describe())"""
+def view(route, title: str | None = None, after: float = AFTER_GO) -> tuple[str, list[dict]]:
+  """the stopgo page of a route, and its cards (each stop with its describe()): each launch charted to `after`
+  seconds past the go, or to the next stop's standstill when that comes sooner"""
   from rlogscan.cards import page
   data = load(route)
   stops = find_stops(route, data.series)
@@ -662,15 +675,17 @@ def view(route, title: str | None = None) -> tuple[str, list[dict]]:
       milestones.append({"t": m.t - t0, "dt": None if prev is None else m.t - prev, "what": m.what, "who": m.who,
                          "bad": m.bad})
       prev = m.t
+    until = stops[k]["t0"] if k < len(stops) else np.inf  # the next stop's standstill: its own card from there
+    launch = next(((t, n) for t, n in ((card["go"], "the go"), (card["gas"], "the gas"), (t1, "moving"))
+                   if t is not None), (t1, "moving"))
     if stop["ended"] and stop["hold"] < SHORT_STOP:
-      charts = [_chart("Stop and launch", "standstill", t0, STOP_WINDOW[0], t1 - t0 + LAUNCH_WINDOW[1], data, card,
-                       t0)]
+      end = min(launch[0] + after, until)
+      charts = [_chart("Stop and launch", "standstill", t0, STOP_WINDOW[0], max(end, t1) - t0, data, card, t0)]
     else:
       charts = [_chart("Stop", "standstill", t0, *STOP_WINDOW, data, card, t0)]
-      launch = next(((t, n) for t, n in ((card["go"], "the go"), (card["gas"], "the gas"), (t1, "moving"))
-                     if t is not None), None)
-      if stop["ended"] and launch is not None:
-        charts.append(_chart("Launch", launch[1], launch[0], *LAUNCH_WINDOW, data, card, t0))
+      if stop["ended"]:
+        end = min(after, until - launch[0])
+        charts.append(_chart("Launch", launch[1], launch[0], -LAUNCH_BEFORE, max(end, 0.5), data, card, t0))
     cards.append({"sentence": sentence(k, stop, card, data), "position": position(data, t0), "flags": card["flags"],
                   "milestones": milestones, "charts": charts, "stop": stop, "describe": card})
     delays = card["delays"]

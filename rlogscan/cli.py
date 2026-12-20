@@ -8,7 +8,8 @@
   rlogscan check   TARGET --msg CRZ_CTRL --src 0 --with CAM_LANEINFO@2:LAS_FAULT --max-age 0.6 --where "LAS_FAULT == 1"
   rlogscan compare TARGET --msg 0x361 --dbc mazda_2017 --dbc mazda_radar
   rlogscan plot    TARGET --msg CRZ_CTRL@0:CRZ_ACTIVE --msg ENGINE_DATA:SPEED --event carState:vEgo --out t.html
-  rlogscan stopgo  ROUTE --out stops.html        a card per stop: who held, who asked to go, each link timed
+  rlogscan stopgo  ROUTE --out stops.html [--after 25]   a card per stop: who held, who asked to go, each link
+                                                  timed, and who has a cruise engaged up to --after s past the go
   rlogscan ccs list [cx5]                         the CCS platforms: segments, routes, dongles, downloaded
   rlogscan ccs show MAZDA_CX9_2021 [--routes] [--size]   what a platform, dongle, route or segment holds
   rlogscan ccs segments 8a9dac95d24c4e8d [--present | --missing] [--path]   names, one per line
@@ -436,9 +437,11 @@ def plot(target, root, n, seed, segments, download, src, dbc_specs, msgs, events
 @main.command()
 @target_options
 @click.option("--title", help="the page's title, else the route")
+@click.option("--after", type=click.FloatRange(min=0, min_open=True), default=25.0, show_default=True,
+              help="seconds charted after the go, cut at the next stop")
 @click.option("--out", required=True, type=click.Path(dir_okay=False), help="the HTML file to write")
 @friendly
-def stopgo(target, root, n, seed, segments, download, src, dbc_specs, title, out):
+def stopgo(target, root, n, seed, segments, download, src, dbc_specs, title, after, out):
   """a card per stop (HTML): who held the car and from when, who asked to go and whether it wavered, each link
   from the go to moving timed, late or missing ones in red; a summary table compares the stops"""
   from rlogscan.stopgo import view
@@ -446,7 +449,7 @@ def stopgo(target, root, n, seed, segments, download, src, dbc_specs, title, out
     raise click.UsageError("--src and a --dbc name are for queries of one message, not stopgo")
   overrides, _ = parse_dbc(dbc_specs)
   r = _one_route(open_target(target, root, n, seed, segments, overrides, download), overrides)
-  page, stops = view(r, title)
+  page, stops = view(r, title, after)
   with open(out, "w") as f:
     f.write(page)
   click.echo(f"{out}: {len(stops)} stops", err=True)
