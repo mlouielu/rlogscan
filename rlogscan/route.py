@@ -1,6 +1,6 @@
 """Routes: CAN messages decoded through each segment's DBC selection, and any openpilot event, as Tables.
 
-  r = Route("logs/00000001--abcdef0123")          # its segments, <dir>/<route>--<n>/rlog.zst
+  r = Route("logs/00000001--abcdef0123")                          # its segments, <dir>/<route>--<n>/rlog.zst
   r = Route("<ccs root>/segments/<dongle>/<route>")               # or <route dir>/<n>/rlog.zst, the CCS layout
   r = Route([path, ...])                                          # or these rlogs, in this order
   r = Route(..., dbc={"pt": "findings.dbc"})                      # DBC overrides, as dbcs.select

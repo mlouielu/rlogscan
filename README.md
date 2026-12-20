@@ -31,7 +31,7 @@ checkout's, and `rlogscan info` exits 1.
 ## Command line
 
 ```sh
-R=logs/00000001--abcdef0123              # a route: <dir>/<route>, a CCS route directory, or one rlog
+R=logs/00000001--abcdef0123                                        # a route: <dir>/<route>, a CCS route directory, or one rlog
 rlogscan dump  $R --msg CRZ_INFO --src 0 --where "STOPPING == 1" --field ACCEL_CMD --out stops.csv
 rlogscan dump  $R --event carState --field vEgo --field aEgo
 rlogscan runs  $R --msg CRZ_INFO --src 0 --where "STOPPING == 1"      # each stop: segment, start in it, duration
@@ -70,7 +70,7 @@ A route, its segments in the device layout (`<route>--<n>/rlog.zst`) or the CCS 
 ```python
 from rlogscan.route import Route
 
-r = Route("logs/00000001--abcdef0123")   # or Route([rlog, ...]), Route(..., dbc={"pt": "x.dbc"})
+r = Route("logs/00000001--abcdef0123")                  # or Route([rlog, ...]), Route(..., dbc={"pt": "x.dbc"})
 tab = r.msg("CRZ_INFO", src=0)                          # t, segment, src, a column per signal, checksum/counter_ok
 r.msg(0x361, dbc="mazda_radar")                         # by address; dbc= picks when two DBCs define it differently
 r.event("carState", ["vEgo", "aEgo"])
