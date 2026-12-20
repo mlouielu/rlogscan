@@ -50,3 +50,9 @@ test = [
   "pytest",
   "requests",
 ]
+# the docs site: Sphinx, Markdown pages through MyST, the Furo theme
+docs = [
+  "furo",
+  "myst-parser",
+  "sphinx",
+]

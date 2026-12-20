@@ -6,3 +6,4 @@ dist/
 .venv/
 .ruff_cache/
 DESIGN.md
+docs/_build/
