@@ -17,6 +17,7 @@
 //   rlog_abi      the version of these signatures
 //
 // Build: see build.py
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -36,7 +37,8 @@
 
 namespace {
 
-std::string g_error;
+// the error a call returns, per thread: reader.py calls in from several at once, and reads it before its next call
+thread_local std::string g_error;
 
 const char *fail(const std::string &what) {
   g_error = what;
@@ -165,7 +167,7 @@ Peek peek(kj::ArrayPtr<const capnp::word> rest) {
   return p;
 }
 
-bool g_fast = true;  // the reads from words below; off, every event goes through a reader (rlog_fast)
+std::atomic<bool> g_fast{true};  // the reads from words below; off, every event goes through a reader (rlog_fast)
 
 // f(event) for every message of the rlog; with want >= 0, only those whose union member is want: the others are
 // skipped from their words, without a reader (building one per message is most of a pass over the log). fast(peek),
@@ -325,9 +327,11 @@ double direct_value(const Ref &r, const Direct &d) {
   }
 }
 
+// The first 8 bytes, zero-padded. Empty data may start at null (a null pointer read from words), which memcpy must
+// never be given, even for no bytes
 uint64_t first8(capnp::Data::Reader d) {
   uint64_t v = 0;
-  memcpy(&v, d.begin(), d.size() < 8 ? d.size() : 8);
+  if (d.size() > 0) memcpy(&v, d.begin(), d.size() < 8 ? d.size() : 8);
   return v;
 }
 
@@ -463,9 +467,7 @@ int rlog_abi() { return 5; }
 // Reads from words on (1, the default) or off (0, every event through a reader, as a reference for them); the
 // previous setting
 int rlog_fast(int on) {
-  int was = g_fast;
-  g_fast = on != 0;
-  return was;
+  return g_fast.exchange(on != 0);
 }
 
 // The first and last logMonoTime of the rlog's events, and how many there are (0 and both times 0 for none).
