@@ -51,14 +51,17 @@ TARGET is any of these:
 - **--where:** numpy over the columns by name. Combine with `&` and `|`, and parenthesize each comparison:
   `"(SPEED > 5) & (ACC_ACTIVE == 0)"`. `and` and `or` fail. `np` is available.
 - **The same address defined differently in two DBCs** (Mazda's 0x361) is an error until you pick one with a
-  bare `--dbc mazda_radar`.
+  bare `--dbc mazda_radar`. A bare name picks among the selected DBCs: where the port selects no radar DBC (upstream
+  opendbc's Mazda), add it by bus first, `--dbc 0=mazda_2017 --dbc 0=mazda_radar`.
+- **Signals come from the checkout's DBCs:** a fork's extra signals are missing on upstream openpilot, and a query of
+  one fails listing the signals there are. `stopgo` drops the rows it can't fill and names them in the page's notes.
 - **To test a DBC change,** override the DBC's role: `--dbc pt=/path/to/branch/mazda_2017.dbc`. The other roles
   still come from carParams. The role names are the port's (pt, radar, ...).
   - With no carParams (a lone short segment), override by bus: `--dbc 0=mazda_2017`.
   - Edited DBCs are re-read; nothing is cached by name.
 - **--with:**
   - The joined message must be on one src (`@2`), and you must name its signals. A name that clashes needs a
-    prefix: `cam=CAM_LANEINFO@2:LAS_FAULT` gives the column `cam_LAS_FAULT`.
+    prefix: `cam=CAM_LANEINFO@2:LINE_VISIBLE` gives the column `cam_LINE_VISIBLE`.
   - Each join adds `<MSG>_age`. Rows with no frame in that segment before them, or one older than `--max-age`,
     get NaN.
   - `NaN == 0` is false, so `--where` drops those rows.
@@ -74,18 +77,18 @@ TARGET is any of these:
 
 ## Recipes
 
-The radar's fault bit against the camera's, over a whole platform:
+The cruise state against the camera's lane lines, over a whole platform:
 
 ```sh
 rlogscan -q check ccs:MAZDA_CX5_2022 --root $ROOT --msg CRZ_CTRL --src 0 \
-  --with CAM_LANEINFO@2:LAS_FAULT,CAMERA_BLINDED --max-age 0.6 --where "LAS_FAULT == 1"
-# FSC_MALFUNCTION's values while the camera reports LAS_FAULT
+  --with CAM_LANEINFO@2:LINE_VISIBLE,LANE_LINES --max-age 0.6 --where "LINE_VISIBLE == 0"
+# CRZ_CTRL's values while the camera sees no lane line
 ```
 
-Every stop on a drive, with its start within its segment:
+Every cruise engagement on a drive, with its start within its segment:
 
 ```sh
-rlogscan runs logs/00000001--abcdef0123 --msg CRZ_INFO --src 0 --where "STOPPING == 1"
+rlogscan runs logs/00000001--abcdef0123 --msg CRZ_CTRL --src 0 --where "CRZ_ACTIVE == 1"
 ```
 
 Custom logic over a fleet, testing a PR's DBC (threads, about 15 s for 3000 segments):
@@ -98,7 +101,7 @@ cars = CarSegments("MAZDA_CX5_2022", root=ROOT, dbc={"pt": "/pr/opendbc/dbc/mazd
 def fn(seg):
   r = Route([seg.path], seg.dbc)
   epb = r.msg("EPB", src=0).asof(r.msg("ENGINE_DATA", src=0), ["SPEED", "PEDAL_GAS"], max_age=0.5)
-  return int(((epb["HOLD_STATE"] == 3) & (epb["SPEED"] > 1)).sum())
+  return int(((epb["HOLD_STATE"] == 3) & (epb["SPEED"] > 1)).sum())  # HOLD_STATE: a signal the PR's DBC adds
 results, errors = cars.map(fn)   # {segment: result}, {segment: "Error: ..."}; only the downloaded segments
 ```
 

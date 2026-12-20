@@ -22,7 +22,7 @@ For *using* rlogscan, see `skills/rlogscan/SKILL.md` and the README. This file i
 ## Build and test
 
 ```sh
-$OPENPILOT_ROOT/.venv/bin/python build.py        # the reader; rerun after cereal changes
+$OPENPILOT_ROOT/.venv/bin/python build.py        # the reader; rerun after cereal changes (--gen-cereal: no scons)
 uv sync --group test
 RLOGSCAN_CCS=<dir> .venv/bin/python -m pytest     # downloads the CCS segments the tests use, once
 $OPENPILOT_ROOT/.venv/bin/ruff check .            # indent 2, line length 120
@@ -32,6 +32,8 @@ $OPENPILOT_ROOT/.venv/bin/ruff check .            # indent 2, line length 120
 
 - **Tests use public commaCarSegments segments only,** never anyone's own drives. Pick fixtures from the CCS
   index. Compare against openpilot's LogReader and opendbc's CANParser wherever a reference exists.
+- **Tests pass on upstream openpilot master,** which CI builds against. A signal only a fork's DBC has is tested
+  behind `in_dbc` (tests/conftest.py), with the missing case checked too; never make it a hard expectation.
 - **Comments stand on their own:** no references to prototypes or scratch work outside the repo. Match the
   surrounding style: docstrings say what a function gives, in prose, and the module docstrings open with usage.
 - **No default download paths:** CCS goes only where `root=` or `RLOGSCAN_CCS` says. Nothing goes under
