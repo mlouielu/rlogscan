@@ -85,7 +85,7 @@ def test_runs_over_a_route(route):
 
 
 def test_an_address_two_dbcs_define_differently_needs_dbc():
-  r = Route([ccs.fetch(MAZDA)])
+  r = Route([ccs.fetch(MAZDA)], dbc={0: ["mazda_2017", "mazda_radar"]})  # the radar DBC too, selected or not
   with pytest.raises(ValueError, match=r"0x361 is defined differently by several DBCs "
                                        r"\(RADAR_DISTANCE in mazda_2017, RADAR_TRACK_361 in mazda_radar\)"):
     r.msg(0x361, src=0)
@@ -172,12 +172,12 @@ def test_a_lone_segment_without_carparams_needs_dbc(without_carparams):
 def test_asof_joins_another_message_of_the_route():
   r = Route([ccs.fetch(MAZDA)])
   crz, cam = r.msg("CRZ_CTRL", src=0), r.msg("CAM_LANEINFO", src=2)
-  tab = crz.asof(cam, ["LAS_FAULT"], max_age=0.6)
+  tab = crz.asof(cam, ["LINE_VISIBLE"], max_age=0.6)
   i = np.searchsorted(cam["t"], crz["t"], side="right") - 1
   fresh = (i >= 0) & (crz["t"] - cam["t"][np.maximum(i, 0)] <= 0.6)
   assert fresh.mean() > 0.9
-  np.testing.assert_array_equal(tab["LAS_FAULT"][fresh], cam["LAS_FAULT"][i[fresh]])
-  assert np.isnan(tab["LAS_FAULT"][~fresh]).all() and (tab["CAM_LANEINFO_age"][fresh] <= 0.6).all()
+  np.testing.assert_array_equal(tab["LINE_VISIBLE"][fresh], cam["LINE_VISIBLE"][i[fresh]])
+  assert np.isnan(tab["LINE_VISIBLE"][~fresh]).all() and (tab["CAM_LANEINFO_age"][fresh] <= 0.6).all()
 
 
 def test_unknown_message_fails(route):

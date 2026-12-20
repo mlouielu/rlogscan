@@ -7,6 +7,7 @@ import click
 import numpy as np
 import pytest
 from click.testing import CliRunner
+from conftest import in_dbc
 
 from rlogscan import ccs
 from rlogscan.carsegments import CarSegments, check_segments
@@ -18,6 +19,8 @@ ROUTE = "4abab22322be1c0a/2025-06-08--15-31-05"
 SEGMENTS = [f"{ROUTE}/{n}" for n in (11, 12, 13)]
 MAZDA = "8a9dac95d24c4e8d/2025-04-15--07-27-00/2"
 STOCK_MRCC = "ffb6de6f9b0bfadf/0000000a--5aa760d83e/20"  # Mazda's own cruise, the radar alone, through a stop and go
+# the radar DBC on bus 0 beside the car's, whether or not the checkout's port selects it
+BOTH = ["--dbc", "0=mazda_2017", "--dbc", "0=mazda_radar"]
 
 
 @pytest.fixture(scope="module")
@@ -107,17 +110,18 @@ def test_parse_with():
 
 def test_with_joins_another_messages_latest_values():
   mazda = ccs.local_path(MAZDA)
-  args = ["--msg", "CRZ_CTRL", "--src", 0, "--with", "CAM_LANEINFO@2:LAS_FAULT", "--max-age", 0.6]
+  args = ["--msg", "CRZ_CTRL", "--src", 0, "--with", "CAM_LANEINFO@2:LINE_VISIBLE", "--max-age", 0.6]
   r = Route([mazda])
-  tab = r.msg("CRZ_CTRL", src=0).asof(r.msg("CAM_LANEINFO", src=2), ["LAS_FAULT"], 0.6)
-  out = rows(run("dump", mazda, *args, "--field", "FSC_MALFUNCTION"))
-  assert list(out[0]) == ["segment", "t", "src", "FSC_MALFUNCTION", "LAS_FAULT", "CAM_LANEINFO_age"]
-  np.testing.assert_array_equal([float(x["LAS_FAULT"]) for x in out], tab["LAS_FAULT"])
-  out = run("check", mazda, *args, "--where", "LAS_FAULT == 0").stdout
-  assert f"{(tab['LAS_FAULT'] == 0).sum()} frames" in out and "| LAS_FAULT | 0 | 0 |" in out
+  tab = r.msg("CRZ_CTRL", src=0).asof(r.msg("CAM_LANEINFO", src=2), ["LINE_VISIBLE"], 0.6)
+  out = rows(run("dump", mazda, *args, "--field", "CRZ_ACTIVE"))
+  assert list(out[0]) == ["segment", "t", "src", "CRZ_ACTIVE", "LINE_VISIBLE", "CAM_LANEINFO_age"]
+  np.testing.assert_array_equal([float(x["LINE_VISIBLE"]) for x in out], tab["LINE_VISIBLE"])
+  out = run("check", mazda, *args, "--where", "LINE_VISIBLE == 0").stdout
+  assert f"{(tab['LINE_VISIBLE'] == 0).sum()} frames" in out and "| LINE_VISIBLE | 0 | 0 |" in out
   assert "--max-age is for --with" in run("dump", mazda, "--msg", "CRZ_CTRL", "--max-age", 1, code=2).output
-  assert "give a prefix" in run("dump", mazda, *args, "--with", "CAM_LANEINFO@2:LAS_FAULT", code=1).output
-  assert "cam_LAS_FAULT" in run("dump", mazda, *args, "--with", "cam=CAM_LANEINFO@2:LAS_FAULT").stdout.split("\n")[0]
+  assert "give a prefix" in run("dump", mazda, *args, "--with", "CAM_LANEINFO@2:LINE_VISIBLE", code=1).output
+  out = run("dump", mazda, *args, "--with", "cam=CAM_LANEINFO@2:LINE_VISIBLE").stdout
+  assert "cam_LINE_VISIBLE" in out.split("\n")[0]
 
 
 def plotted(path) -> dict:
@@ -173,7 +177,10 @@ def test_stopgo_loads_the_cars_can_with_value_names(route_dir, tmp_path):
   assert "no carState: standstill, vEgo, gasPressed, brakePressed read from CAN as the car port does" in data["notes"]
   loaded = load(Route([ccs.local_path(MAZDA)]))
   assert loaded.brand == "MAZDA"
-  assert loaded.labels[Can("EPB", "HOLD_STATE", 0)] == {1: "INIT", 2: "IDLE", 3: "HOLDING", 5: "RELEASING"}
+  if in_dbc("mazda_2017", "EPB.HOLD_STATE"):
+    assert loaded.labels[Can("EPB", "HOLD_STATE", 0)] == {1: "INIT", 2: "IDLE", 3: "HOLDING", 5: "RELEASING"}
+  else:  # a row the DBC can't fill is dropped and noted
+    assert "not in the DBC: EPB.HOLD_STATE" in loaded.notes and Can("EPB", "HOLD_STATE", 0) not in loaded.series
   t, v = loaded.get(Can("CRZ_INFO", "ACCEL_CMD", 0))
   tab = Route([ccs.local_path(MAZDA)]).msg("CRZ_INFO", src=0)
   np.testing.assert_array_equal(t, tab["t"]) and np.testing.assert_array_equal(v, tab["ACCEL_CMD"])
@@ -236,14 +243,18 @@ def test_stopgo_of_the_radar_alone_holding_and_launching(tmp_path):
   stop = stops[1]
   card = describe(stop, data)
   at = {(m.what, m.who): round(m.t - stop["t0"], 2) for m in card["milestones"]}
-  assert at == {("stop bits on", "radar"): -3.65, ("standstill", "car"): 0.0, ("body latched (HOLDING)", "body"): 3.66,
-                ("stop bits off", "radar"): 3.69, ("unlatch pulse (10 frames)", "radar"): 8.67,
-                ("body releasing", "body"): 8.7, ("body idle", "body"): 8.84, ("moving", "car"): 9.78,
-                ("1 m/s", "car"): 11.74}
-  assert card["launched_by"] == "stock cruise" and card["flags"] == []
+  car = {("standstill", "car"): 0.0, ("moving", "car"): 9.78, ("1 m/s", "car"): 11.74}
   out = tmp_path / "stopgo.html"
   run("stopgo", ccs.local_path(STOCK_MRCC), "--out", out)
-  assert carded(out)["cards"][1]["sentence"].endswith("stood 9.8 s · body held from +3.7 s · launched by stock cruise")
+  sentence = carded(out)["cards"][1]["sentence"]
+  if not in_dbc("mazda_2017", "EPB.HOLD_STATE", "CRZ_INFO.STOPPING", "CRZ_INFO.RESUME_UNLATCHING"):
+    assert at == car and sentence.endswith("stood 9.8 s · launched by stock cruise")  # the car's milestones only
+    return
+  assert at == car | {("stop bits on", "radar"): -3.65, ("body latched (HOLDING)", "body"): 3.66,
+                      ("stop bits off", "radar"): 3.69, ("unlatch pulse (10 frames)", "radar"): 8.67,
+                      ("body releasing", "body"): 8.7, ("body idle", "body"): 8.84}
+  assert card["launched_by"] == "stock cruise" and card["flags"] == []
+  assert sentence.endswith("stood 9.8 s · body held from +3.7 s · launched by stock cruise")
 
 
 def test_stopgo_reads_the_cameras_close_object_and_the_radars_nearest_track():
@@ -337,13 +348,13 @@ def test_ccs_segments_come_out_in_segment_order():
 
 def test_compare(route_dir):
   mazda = ccs.local_path(MAZDA)
-  out = rows(run("compare", mazda, "--msg", "0x361", "--src", 0, "--dbc", "mazda_2017", "--dbc", "mazda_radar"))
-  a = Route([mazda]).msg(0x361, 0, "mazda_2017")
-  b = Route([mazda]).msg(0x361, 0, "mazda_radar")
+  out = rows(run("compare", mazda, "--msg", "0x361", "--src", 0, *BOTH, "--dbc", "mazda_2017", "--dbc", "mazda_radar"))
+  a = Route([mazda], dbc={0: ["mazda_2017", "mazda_radar"]}).msg(0x361, 0, "mazda_2017")
+  b = Route([mazda], dbc={0: ["mazda_2017", "mazda_radar"]}).msg(0x361, 0, "mazda_radar")
   assert len(out) == len(a) == len(b)
   assert "mazda_2017:DISTANCE_LEAD" in out[0] and "mazda_radar:DIST_OBJ" in out[0]
   np.testing.assert_allclose([float(r["mazda_radar:DIST_OBJ"]) for r in out], b["DIST_OBJ"])
-  out = run("compare", "ccs:MAZDA_CX5_2022", "--segment", MAZDA, "--msg", "0x361", "--src", 0,
+  out = run("compare", "ccs:MAZDA_CX5_2022", "--segment", MAZDA, "--msg", "0x361", "--src", 0, *BOTH,
             "--dbc", "mazda_2017", "--dbc", "mazda_radar").stdout
   assert "### through mazda_2017\n\n**RADAR_DISTANCE**" in out
   assert "### through mazda_radar\n\n**RADAR_TRACK_361**" in out
@@ -357,7 +368,7 @@ def test_errors(route_dir):
   assert "are for ccs: targets" in run("dump", route_dir, "--msg", "X", "--n", 3, code=2).output
   assert "give --msg or --event" in run("dump", route_dir, code=2).output
   assert "name the two DBCs" in run("compare", mazda, "--msg", "0x361", "--dbc", "mazda_2017", code=2).output
-  result = run("check", mazda, "--msg", "0x361", code=1)
+  result = run("check", mazda, "--msg", "0x361", *BOTH, code=1)
   assert "0x361 is defined differently" in result.stderr and "no segment could be checked: 1 failed" in result.stderr
 
 
