@@ -147,16 +147,40 @@ t, speed = tab["t"], tab["SPEED"]
 </tr>
 </table>
 
-| One segment, best of 5 | LogReader | rlogscan | |
-|---|---|---|---|
-| an event's field (`carState.vEgo`) | 0.161 s | 0.030 s | 5× |
-| a CAN signal, through `Route` | 0.758 s, with CANParser | 0.044 s | 17× |
-| a CAN signal, through `Log.can()` and `decode` | 0.758 s, with CANParser | 0.033 s | 23× |
-
-Timed on segment 1 of openpilot's public demo route, `5beb9b58bd12b691/0000010a--a51155e496`: a full rlog of 60 s,
-83,323 events and 424,673 CAN frames, read for `BrakeSysFeatures.Veh_V_ActlBrk`. Both sides give the same values,
-and the tests compare them. LogReader is still the tool for routes by name from comma connect, and for whole message
+Both give the same values, and the tests compare them; rlogscan is 13 to 50 times faster on CAN (see
+[Benchmark](#benchmark)). LogReader is still the tool for routes by name from comma connect, and for whole message
 objects. See [Coming from LogReader](docs/python.md#coming-from-logreader).
+
+## Benchmark
+
+`bench/vs_logreader.py` reads each segment both ways, LogReader (with opendbc's CANParser for CAN) and rlogscan,
+checks that every value agrees, and times them:
+
+```sh
+# 100 CX-5 segments from commaCarSegments, sampled with seed 0
+uv run bench/vs_logreader.py ccs:MAZDA_CX5_2022 --root ~/ccs
+```
+
+```text
+100 segments of 93 routes, 135 MB of rlog.zst; `ENGINE_DATA` through mazda_2017, bus 0
+
+| task | LogReader | rlogscan | faster | values agree |
+|---|---|---|---|---|
+| `pandaStates.voltage` | 1.96 s | 1.30 s | 2× | 100 of 100 segments |
+| every CAN frame | 52.05 s | 1.05 s | 50× | 100 of 100 segments |
+| `ENGINE_DATA.SPEED` | 50.04 s | 1.19 s | 42× | 100 of 100 segments |
+| `ENGINE_DATA.SPEED`, 8 threads | 50.04 s | 0.34 s | 146× | |
+```
+
+Each task reads each segment from its file, one after another; the last row reads them on 8 threads, which run in
+parallel because rlogscan's reader and zstd release the GIL. A commaCarSegments log is mostly CAN. A drive's full
+rlog has every service: on segment 1 of openpilot's public demo route (`5beb9b58bd12b691/0000010a--a51155e496`,
+83,323 events), `carState.vEgo` is 7 times faster, every CAN frame 22 times and a CAN signal 13 times.
+
+```sh
+# any rlogs, with an event and a CAN signal of their car
+uv run bench/vs_logreader.py rlog.zst --event carState --field vEgo --msg BrakeSysFeatures --signal Veh_V_ActlBrk
+```
 
 ## License
 
