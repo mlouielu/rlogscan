@@ -16,5 +16,5 @@ def test_bench_agrees_with_logreader():
                        check=True).stdout
   rows = [line for line in out.splitlines() if line.startswith(("| `", "| every"))]
   assert len(rows) == 5, out
-  assert all(row.endswith("| 1 of 1 segments |") for row in rows[:4]), out
+  assert all(row.endswith("| 1 of 1 segments |") for row in rows), out
   assert out.startswith("1 segments") and "through mazda_2017, bus 0" in out

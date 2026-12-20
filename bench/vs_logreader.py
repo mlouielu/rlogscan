@@ -164,10 +164,12 @@ def main():
        lambda x, y: len(x) == len(y.t) and all(a == int(b) for (a, _, _), b in zip(x, y.address, strict=True)))
   task(f"`{args.msg}.{args.signal}`", lambda p: lr_signal(p, dbc, args.msg, args.signal, args.bus),
        lambda p: rls_signal(p, args.msg, args.signal, args.bus), lambda x, y: np.array_equal(np.asarray(x, float), y))
-  lr_signal_time = rows[-1][1]
   task(f"every signal of {', '.join(msgs)}", lambda p: lr_messages(p, dbc, msgs, args.bus),
        lambda p: rls_messages(p, msgs, args.bus), same_messages)
-  tc, _ = threaded(lambda p: rls_signal(p, args.msg, args.signal, args.bus), paths, args.workers)
+  # both sides on the same threads
+  tl, a = threaded(lambda p: lr_signal(p, dbc, args.msg, args.signal, args.bus), paths, args.workers)
+  tc, b = threaded(lambda p: rls_signal(p, args.msg, args.signal, args.bus), paths, args.workers)
+  agree_threaded = sum(np.array_equal(np.asarray(x, float), y) for x, y in zip(a, b, strict=True))
 
   routes = len({p.parent.parent for p in paths})
   print(f"{len(paths)} segments of {routes} routes, {mb:,.0f} MB of rlog.zst; CAN through {dbc}, bus {args.bus}\n")
@@ -175,8 +177,8 @@ def main():
   print("|---|---|---|---|---|")
   for name, ta, tb, agree in rows:
     print(f"| {name} | {ta:.2f} s | {tb:.2f} s | {times(ta, tb)} | {agree} of {len(paths)} segments |")
-  print(f"| `{args.msg}.{args.signal}`, {args.workers} threads | {lr_signal_time:.2f} s | {tc:.2f} s | "
-        f"{times(lr_signal_time, tc)} | |")
+  print(f"| `{args.msg}.{args.signal}`, {args.workers} threads each | {tl:.2f} s | {tc:.2f} s | {times(tl, tc)} | "
+        f"{agree_threaded} of {len(paths)} segments |")
 
 
 if __name__ == "__main__":
