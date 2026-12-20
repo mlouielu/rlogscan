@@ -33,7 +33,7 @@ traps.
 | One message against another's latest frame | `--with MSG@SRC:SIG[,SIG] --max-age S`, on dump, runs or check |
 | Two DBCs' reading of one message | `rlogscan compare TARGET --msg 0x361 --dbc A --dbc B` |
 | Signals over time, for a person to look at | `rlogscan plot ROUTE --msg MSG@SRC:SIG,SIG --event carState:vEgo --out t.html` |
-| How stop and go behaved on a drive | `rlogscan stopgo ROUTE --out stops.html` (a CCS rlog.zst too: stops from CAN); in Python `stopgo.describe(stop, stopgo.load(route))` |
+| How stop and go behaved on a drive | `rlogscan stopgo ROUTE --out stops.html [--after 25]` (a CCS rlog.zst too: stops from CAN; the launch charted --after s past the go); in Python `stopgo.describe(stop, stopgo.load(route))` |
 | What CCS holds for a car, before or after downloading | `rlogscan ccs list cx5`, `rlogscan ccs show PLATFORM\|DONGLE[/ROUTE[/SEG]] [--routes] [--size]` |
 | Fetch CCS segments, or list them for `--segment` | `rlogscan ccs download NAME [--n N --seed S]`, `rlogscan ccs segments NAME [--present\|--missing] [--path]` |
 | An openpilot event (carState, controlsState, ...) | `rlogscan dump TARGET --event carState --field vEgo` |

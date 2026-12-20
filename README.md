@@ -55,6 +55,8 @@ rlogscan dump    $R --msg CRZ_CTRL --src 0 --with CAM_LANEINFO@2:LAS_FAULT --max
 rlogscan plot    $R --msg CRZ_CTRL@0:CRZ_ACTIVE --msg ENGINE_DATA@0:SPEED,PEDAL_GAS --out t.html  # a browser timeline
 rlogscan stopgo  $R --out stops.html          # a card per stop: who held, who asked to go, each link timed
                                               # (a CCS segment too: stops from CAN, the radar's own bits)
+                                              # --after 25: the launch charted 25 s past the go (to the next stop),
+                                              # each party's cruise (PCM, radar, openpilot) a row: silent, standby, engaged
 ```
 
 `dump`, `runs` and a route's `compare` write CSV, `check` and a CCS `compare` Markdown; `rlogscan <command> --help`
