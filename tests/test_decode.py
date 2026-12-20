@@ -1,12 +1,13 @@
 """The numpy decoder against opendbc: Signal.get_raw_value on random frames, and CANParser on CCS segments."""
 import math
+import types
 import warnings
 
 import numpy as np
 import pytest
 
 from rlogscan import env
-from rlogscan.decode import DBCLayoutWarning, decode, layout_problems, load_dbc, raw_values, value_names
+from rlogscan.decode import DBCLayoutWarning, _checksums_ok, decode, layout_problems, load_dbc, raw_values, value_names
 from rlogscan.reader import Frames, Log
 
 DBCS = ["mazda_2017", "mazda_radar", "toyota_nodsu_pt_generated", "toyota_tss2_adas"]
@@ -109,6 +110,57 @@ def test_checksum_ok_on_the_road_and_fails_on_corruption(segment, log):
   sel = (f.src == 0) & (f.address == msg.address)
   bad = f._replace(dat=np.where(sel, f.dat ^ np.uint64(1), f.dat))  # flip a bit of byte 0, outside the checksum
   assert not decode(bad, dbc, msg.name, src=0)["checksum_ok"].any()
+
+
+def test_checksum_ok_is_opendbcs_function_frame_by_frame(segment, log):
+  """over all frames at once (or per distinct frame), as the function called on each frame alone: on the road, and
+  with every third frame's checksum byte corrupted"""
+  dbc_name, _, _ = CHECKSUMS[segment.platform]
+  dbc = load_dbc(dbc_name)
+  f = log.can()
+  for msg in dbc.msgs.values():
+    sigs = [s for s in msg.sigs.values() if s.calc_checksum]
+    sel = (f.src == 0) & (f.address == msg.address)
+    if not sigs or not sel.any():
+      continue
+    third = sel & (np.cumsum(sel) % 3 == 0)
+    for g in (f, f._replace(dat=np.where(third, f.dat ^ np.uint64(0xFF) << np.uint64(8 * (sigs[0].lsb // 8)), f.dat))):
+      cols = decode(g, dbc, msg.name, src=0)
+      want = []
+      for d, n in zip(g.dat[sel].tolist(), g.length[sel].tolist(), strict=True):
+        data = bytearray(d.to_bytes(8, "little")[:n])
+        want.append(all(reference(s, bytes(data)) == s.calc_checksum(msg.address, s, data) for s in sigs))
+      np.testing.assert_array_equal(cols["checksum_ok"], want, err_msg=msg.name)
+
+
+def _sig(fn):
+  return types.SimpleNamespace(name="CHECKSUM", calc_checksum=fn)
+
+
+@pytest.mark.parametrize("fn", [
+  lambda a, s, d: (d[0] + d[1] + a) & 0xFF,                                 # runs on columns
+  lambda a, s, d: sum(b.bit_count() for b in d) & 0xFF,                     # fails on columns: per frame
+  lambda a, s, d: d[0] if isinstance(d, bytearray) else 0,                  # differs on columns: per frame
+  lambda a, s, d: d[5],                                                     # past the 4-byte frames: never ok
+])
+def test_checksums_ok_take_columns_only_where_they_agree_with_single_frames(fn):
+  rng = np.random.default_rng(0)
+  dat = rng.integers(0, 1 << 32, 500, dtype=np.uint64)
+  dat[::7] = dat[0]  # repeated frames
+  sig = _sig(fn)
+  want = []
+  for d in dat.tolist():
+    try:
+      want.append(fn(0x123, sig, bytearray(d.to_bytes(8, "little")[:4])))
+    except IndexError:
+      want.append(None)
+  # the checksum signal right in about half the frames, as their bytes say (it is read from them): one repeated
+  # frame carries one checksum
+  raw = np.array([w if w is not None and d & 0x200 else 7 for d, w in zip(dat.tolist(), want, strict=True)],
+                 np.uint64)
+  assert 0.3 < np.mean(raw != 7) < 0.7 or all(w is None for w in want)
+  expect = [w is not None and int(r) == w for r, w in zip(raw.tolist(), want, strict=True)]
+  np.testing.assert_array_equal(_checksums_ok([sig], 0x123, {"CHECKSUM": raw}, dat, 4), expect)
 
 
 def test_counter_ok():

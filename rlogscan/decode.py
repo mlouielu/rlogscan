@@ -145,11 +145,50 @@ def _beyond_8_bytes(sig) -> bool:
   return max(sig.msb, sig.lsb) >= 64
 
 
-def _checksum_ok(sig, address, raw: int, data: bytearray) -> bool:
-  try:
-    return raw == sig.calc_checksum(address, sig, data)
-  except IndexError:  # a frame too short for the checksum function
-    return False
+class _Columns:
+  """frames of one length as the bytearray a checksum function takes: d[i] is byte i of every frame (int64), so
+  the function's arithmetic runs over all of them at once"""
+  def __init__(self, columns):
+    self.columns = columns
+
+  def __len__(self):
+    return len(self.columns)
+
+  def __getitem__(self, i):
+    return _Columns(self.columns[i]) if isinstance(i, slice) else self.columns[i]
+
+  def __iter__(self):
+    return iter(self.columns)
+
+
+SAMPLE = 64  # frames whose vectorized checksum is checked against the function called on the frame alone
+
+
+def _checksums_ok(sigs, address, raws: dict, dat: np.ndarray, n: int) -> np.ndarray:
+  """whether each frame (all n bytes long) carries the checksums opendbc's functions give. A function is called
+  once on all the frames' bytes as columns, and its result checked against calls on single frames (SAMPLE of them,
+  spread over the frames); a function that fails on columns, or differs, is called per distinct frame"""
+  def one(i, sig):
+    try:
+      return sig.calc_checksum(address, sig, bytearray(int(dat[i]).to_bytes(8, "little")[:n]))
+    except IndexError:  # a frame too short for the checksum function
+      return None
+
+  ok = np.ones(len(dat), bool)
+  sample = np.unique(np.linspace(0, len(dat) - 1, min(SAMPLE, len(dat))).astype(int)).tolist()
+  for sig in sigs:
+    try:
+      d = _Columns([((dat >> np.uint64(8 * k)) & np.uint64(0xFF)).astype(np.int64) for k in range(n)])
+      want = np.broadcast_to(np.asarray(sig.calc_checksum(address, sig, d), np.int64), len(dat))
+      if all(int(want[i]) == one(i, sig) for i in sample):
+        ok &= raws[sig.name].astype(np.int64) == want
+        continue
+    except Exception:  # noqa: BLE001, S110 - any failure on columns: called frame by frame below
+      pass
+    _, first, inverse = np.unique(dat, return_index=True, return_inverse=True)
+    each = np.array([(c := one(i, sig)) is not None and int(raws[sig.name][i]) == c for i in first.tolist()], bool)
+    ok &= each[inverse.reshape(-1)]
+  return ok
 
 
 def decode(frames: Frames, dbc, message: str | int, src: int) -> dict[str, np.ndarray]:
@@ -167,10 +206,10 @@ def decode(frames: Frames, dbc, message: str | int, src: int) -> dict[str, np.nd
 
   checksums = [s for s in msg.sigs.values() if s.calc_checksum is not None]
   if checksums:
-    ok = np.ones(len(dat), bool)
-    for i, (d, n) in enumerate(zip(dat.tolist(), length.tolist(), strict=True)):
-      data = bytearray(d.to_bytes(8, "little")[:n])
-      ok[i] = n <= 8 and all(_checksum_ok(s, msg.address, int(raws[s.name][i]), data) for s in checksums)
+    ok = np.zeros(len(dat), bool)  # frames longer than 8 bytes: the reader keeps only 8, so never ok
+    for n in np.unique(length[length <= 8]).tolist():
+      rows = length == n
+      ok[rows] = _checksums_ok(checksums, msg.address, {s.name: raws[s.name][rows] for s in checksums}, dat[rows], n)
     out["checksum_ok"] = ok
 
   counters = [s for s in msg.sigs.values() if s.type == _dbc_module().SignalType.COUNTER]

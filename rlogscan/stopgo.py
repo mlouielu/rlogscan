@@ -171,9 +171,11 @@ BRAND_MILESTONES = {
 # ***** loading *****
 
 def _events(route, items: list[Event]) -> dict[Event, tuple[np.ndarray, np.ndarray]]:
-  """the events' fields over the route: each segment read once, in threads; a field the log lacks is absent"""
+  """the events' fields over the route: each segment read once, in threads, its CAN frames too while the log is
+  open; a field the log lacks is absent"""
   def one(seg):
     log = seg.log()
+    seg.load(log)
     out = {}
     for e in items:  # one at a time: a field one cereal lacks mustn't lose the others
       try:

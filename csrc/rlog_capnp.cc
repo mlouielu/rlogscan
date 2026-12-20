@@ -59,13 +59,62 @@ capnp::ReaderOptions options() {
   return o;
 }
 
-// f(event) for every message of the rlog
+// Where Event keeps its union discriminant (in 16-bit units) and logMonoTime (in 64-bit units) in its data section
+const uint32_t DISCRIMINANT = capnp::Schema::from<cereal::Event>().getProto().getStruct().getDiscriminantOffset();
+const uint32_t MONO_TIME =
+    capnp::Schema::from<cereal::Event>().getFieldByName("logMonoTime").getProto().getSlot().getOffset();
+
+// What a message's words say without building a reader: its length (header and segments), and its Event's union
+// member and logMonoTime from the root struct's data section. ok false when the message isn't laid out simply (a
+// far root pointer, segments past the end of the buffer): the caller builds a reader for it then
+struct Peek {
+  bool ok = false;
+  size_t words = 0;
+  uint16_t which = 0;
+  uint64_t time = 0;
+};
+
+Peek peek(kj::ArrayPtr<const capnp::word> rest) {
+  Peek p;
+  const auto *h = reinterpret_cast<const uint32_t *>(rest.begin());
+  uint64_t nseg = static_cast<uint64_t>(h[0]) + 1;
+  size_t header = (nseg + 2) / 2;  // the segment count and nseg sizes, 32 bits each, padded to a word
+  if (nseg > 512 || header > rest.size()) return p;
+  size_t total = header;
+  for (uint64_t i = 0; i < nseg; ++i) total += h[1 + i];
+  if (total > rest.size()) return p;
+  p.words = total;
+  const capnp::word *seg0 = rest.begin() + header;
+  size_t seg0_words = h[1];
+  if (seg0_words == 0) return p;
+  uint64_t ptr;
+  memcpy(&ptr, seg0, 8);
+  if (ptr == 0 || (ptr & 3) != 0) return p;  // null, or not a struct pointer (a far one)
+  int64_t offset = static_cast<int32_t>(ptr & 0xffffffffu) >> 2;
+  size_t data_words = (ptr >> 32) & 0xffff;
+  if (offset < 0 || 1 + offset + data_words > seg0_words) return p;
+  const auto *data = reinterpret_cast<const unsigned char *>(seg0 + 1 + offset);
+  if ((DISCRIMINANT + 1) * 2 <= data_words * 8) memcpy(&p.which, data + DISCRIMINANT * 2, 2);  // else 0, the default
+  if ((MONO_TIME + 1) * 8 <= data_words * 8) memcpy(&p.time, data + MONO_TIME * 8, 8);
+  p.ok = true;
+  return p;
+}
+
+// f(event) for every message of the rlog; with want >= 0, only those whose union member is want: the others are
+// skipped from their words, without a reader (building one per message is most of a pass over the log)
 template <typename F>
-void each_event(const unsigned char *buf, size_t bytes, F &&f) {
+void each_event(const unsigned char *buf, size_t bytes, F &&f, int want = -1) {
   Words w(buf, bytes);
   auto rest = w.words;
   auto opts = options();
   while (rest.size() > 0) {
+    if (want >= 0) {
+      Peek p = peek(rest);
+      if (p.ok && p.which != want) {
+        rest = kj::arrayPtr(rest.begin() + p.words, rest.end());
+        continue;
+      }
+    }
     capnp::FlatArrayMessageReader msg(rest, opts);
     f(msg.getRoot<cereal::Event>());
     rest = kj::arrayPtr(msg.getEnd(), rest.end());
@@ -194,7 +243,7 @@ void each_row(const unsigned char *buf, size_t bytes, const Path &p, F &&row) {
       }
     }
     row(t, &cur);
-  });
+  }, p.which);
 }
 
 }  // namespace
@@ -211,14 +260,28 @@ int rlog_abi() { return 4; }
 const char *rlog_span(const unsigned char *buf, size_t bytes, uint64_t *first, uint64_t *last, size_t *count) {
   size_t n = 0;
   uint64_t lo = UINT64_MAX, hi = 0;
+  auto take = [&](uint16_t which, uint64_t t) {
+    if (which == static_cast<uint16_t>(cereal::Event::INIT_DATA)) return;
+    if (t < lo) lo = t;
+    if (t > hi) hi = t;
+    ++n;
+  };
   try {
-    each_event(buf, bytes, [&](cereal::Event::Reader ev) {
-      if (ev.which() == cereal::Event::INIT_DATA) return;
-      uint64_t t = ev.getLogMonoTime();
-      if (t < lo) lo = t;
-      if (t > hi) hi = t;
-      ++n;
-    });
+    Words w(buf, bytes);
+    auto rest = w.words;
+    auto opts = options();
+    while (rest.size() > 0) {
+      Peek p = peek(rest);
+      if (p.ok) {
+        take(p.which, p.time);
+        rest = kj::arrayPtr(rest.begin() + p.words, rest.end());
+        continue;
+      }
+      capnp::FlatArrayMessageReader msg(rest, opts);
+      auto ev = msg.getRoot<cereal::Event>();
+      take(static_cast<uint16_t>(ev.which()), ev.getLogMonoTime());
+      rest = kj::arrayPtr(msg.getEnd(), rest.end());
+    }
   } catch (const kj::Exception &e) {
     return fail(e.getDescription().cStr());
   }
@@ -247,7 +310,7 @@ const char *rlog_can(const unsigned char *buf, size_t bytes, int sendcan, size_t
         len[n] = d.size() < 255 ? d.size() : 255;
         ++n;
       }
-    });
+    }, sendcan ? cereal::Event::SENDCAN : cereal::Event::CAN);
   } catch (const kj::Exception &e) {
     *used = n;
     return fail(e.getDescription().cStr());
@@ -284,7 +347,7 @@ const char *rlog_picked(const unsigned char *buf, size_t bytes, size_t capacity,
         keys[n] = key;
         payloads[n++] = first8(d);
       }
-    });
+    }, cereal::Event::CAN);
   } catch (const kj::Exception &e) {
     *used = n;
     return fail(e.getDescription().cStr());
