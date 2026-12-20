@@ -9,19 +9,25 @@ from the command line or Python.
 ## Quick start
 
 ```sh
-# an openpilot checkout, and where commaCarSegments downloads go
-export OPENPILOT_ROOT=~/openpilot RLOGSCAN_CCS=~/ccs
+# openpilot, with its opendbc: rlogscan reads with its cereal and DBCs
+git clone --depth 1 https://github.com/commaai/openpilot.git
+git -C openpilot submodule update --init --depth 1 opendbc_repo
 
-# build, then put rlogscan on the PATH
-uv sync && uv pip install --python .venv comma-deps-capnproto
-.venv/bin/python build.py --gen-cereal && source .venv/bin/activate
+# rlogscan inside it, where it finds openpilot
+git clone https://github.com/mlouielu/rlogscan openpilot/rlogscan
+cd openpilot/rlogscan
 
-# one public CX-5 segment
-rlogscan ccs download MAZDA_CX5_2022 --n 1 --seed 0
+# build the reader
+uv run rlogscan build
+
+# one public CX-5 segment, into ~/ccs
+uv run rlogscan ccs download MAZDA_CX5_2022 --n 1 --root ~/ccs
 
 # its rate, gaps and each signal's values
-rlogscan check ccs:MAZDA_CX5_2022 --msg CRZ_CTRL --src 0 --no-download
+uv run rlogscan check ccs:MAZDA_CX5_2022 --msg CRZ_CTRL --src 0 --no-download --root ~/ccs
 ```
+
+Have an openpilot checkout already, a fork or a built one? Clone rlogscan into it instead.
 
 ## Prerequisites
 
