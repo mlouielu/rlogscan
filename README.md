@@ -38,6 +38,11 @@ rlogscan runs  $R --msg CRZ_INFO --src 0 --where "STOPPING == 1"      # each sto
 rlogscan check $R --msg CRZ_INFO --src 0                               # Markdown: Hz, gaps, rates, ranges, values
 
 export RLOGSCAN_CCS=/data/ccs                                          # or --root: where CCS segments go
+rlogscan ccs list cx5                          # platforms: segments, routes, dongles in the index, downloaded
+rlogscan ccs show MAZDA_CX9_2021 --size        # what it holds; seconds, events, CAN frames of those downloaded
+rlogscan ccs show <dongle> --routes            # a platform, dongle, dongle/route or segment; a row per route
+rlogscan ccs segments <dongle/route> --missing # names, one per line (--path for local paths)
+rlogscan ccs download MAZDA_CX9_2021 --n 20 --seed 0   # those not there yet; run again to retry failures
 rlogscan check   ccs:MAZDA_CX5_2022 --msg CRZ_INFO --src 0             # every segment; --n 200 --seed 0 to sample
 rlogscan check   ccs:MAZDA_CX5_2022 --msg CRZ_INFO --no-download       # only the segments already there
 rlogscan check   ccs:MAZDA_CX5_2022,MAZDA_CX9_2021 --msg CRZ_CTRL --segment <dongle/route/seg>

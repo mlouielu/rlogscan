@@ -17,6 +17,35 @@ def test_database_merges_old_platform_names():
     assert all(len(s.split("/")) == 3 and not s.endswith("/s") for s in segments)
 
 
+MAZDA = "8a9dac95d24c4e8d/2025-04-15--07-27-00/2"
+
+
+def test_select_by_platform_dongle_route_and_segment():
+  db = ccs.database()
+  assert list(ccs.select(["MAZDA_CX9_2021"])) == db["MAZDA_CX9_2021"]
+  dongle = ccs.select(["8a9dac95d24c4e8d"])
+  assert MAZDA in dongle and set(dongle.values()) == {"MAZDA_CX5_2022"}
+  assert set(dongle) == {s for s in db["MAZDA_CX5_2022"] if s.startswith("8a9dac95d24c4e8d/")}
+  assert ccs.select(["8a9dac95d24c4e8d/2025-04-15--07-27-00"]) == {MAZDA: "MAZDA_CX5_2022"}
+  assert ccs.select([MAZDA, MAZDA + "/"]) == {MAZDA: "MAZDA_CX5_2022"}  # each once
+  for partial in ("8a9d", "8a9dac95d24c4e8d/2025-04-15", f"{MAZDA}0"):  # whole steps only
+    with pytest.raises(KeyError, match="not a platform, dongle, route or segment"):
+      ccs.select([partial])
+
+
+def test_sizes_are_the_files_downloaded():
+  path = ccs.fetch(MAZDA)
+  assert ccs.sizes([MAZDA, "0123456789abcdef/00000001--0123456789/3"]) == {MAZDA: path.stat().st_size}
+
+
+def test_downloaded_are_the_segments_whose_file_is_there(tmp_path):
+  for s in ("a/r1/0", "a/r1/1", "b/r2/3"):
+    (tmp_path / "segments" / s).mkdir(parents=True)
+  for s in ("a/r1/0", "b/r2/3"):
+    (tmp_path / "segments" / s / "rlog.zst").write_bytes(b"")
+  assert ccs.downloaded(tmp_path) == {"a/r1/0", "b/r2/3"}
+
+
 def _no_network(filename, root=None):
   raise AssertionError(f"asked Hugging Face for {filename}")
 

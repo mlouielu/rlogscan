@@ -6,6 +6,7 @@
   results, errors = cx5.map(fn)                               # fn(Segment) for every downloaded segment
   chk = cx5.check("CRZ_CTRL", src=0)                          # chk.summary, chk.signals, chk.per_segment
   print(chk.markdown())
+  stats(ccs.fetch("8a9dac95d24c4e8d/2025-04-15--07-27-00/2"))  # seconds, events, CAN frames, bytes of one segment
 
 map runs in threads (the reader and zstd release the GIL), 8 by default, past which it gets no faster; a segment
 whose fn raises is reported in errors, the others go on. check summarises each segment's rows of the message (as
@@ -17,10 +18,12 @@ changes, and its values when there are few. Results cite public segment names (d
 import random
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 
 from rlogscan import ccs
+from rlogscan.reader import Log
 from rlogscan.route import Route, Segment, segment_key
 from rlogscan.table import Table
 
@@ -64,6 +67,14 @@ class CarSegments:
   def check(self, message, src=None, dbc=None, workers=WORKERS, prepare=None) -> "Check":
     return check_segments([Segment(ccs.local_path(s, self.root), self.dbc) for s in self.present()], message, src,
                           dbc, workers, self.platform_of, prepare)
+
+
+def stats(path) -> dict:
+  """a downloaded segment at a glance: seconds from its first event to its last, events and CAN frames (initData
+  left out, as Log.span does), and bytes on disk"""
+  log = Log(path)
+  t0, t1, events = log.span()
+  return {"seconds": t1 - t0, "events": events, "frames": len(log.can().t), "bytes": Path(path).stat().st_size}
 
 
 def map_segments(segments: list[Segment], fn, workers=WORKERS) -> tuple[dict, dict[str, str]]:

@@ -222,6 +222,52 @@ def test_stopgo_reads_the_cameras_close_object_and_the_radars_nearest_track():
   assert np.nanmin(d) > 0.3 and np.nanmax(d) < 40 and np.isfinite(d).mean() > 0.5
 
 
+def test_ccs_list_counts_each_platform(route_dir):
+  out = run("ccs", "list", "cx-5").stdout.splitlines()
+  db = ccs.database()
+  assert out[0] == "| platform | segments | routes | dongles | downloaded |"
+  rows = {r.split(" | ")[0].strip("| "): r for r in out[2:]}
+  assert set(rows) == {"MAZDA_CX5", "MAZDA_CX5_2022"}  # cx-5 as cx5, any case
+  s = db["MAZDA_CX5_2022"]
+  here = ccs.downloaded()
+  assert rows["MAZDA_CX5_2022"] == (f"| MAZDA_CX5_2022 | {len(s)} | {len({x.rsplit('/', 1)[0] for x in s})} | "
+                                    f"{len({x.split('/')[0] for x in s})} | {len(here.intersection(s))} |")
+  assert "no platform of the CCS index matches 'nope'" in run("ccs", "list", "nope", code=1).output
+
+
+def test_ccs_show_reads_the_downloaded_segments(route_dir):
+  from rlogscan.carsegments import stats
+  out = run("ccs", "show", ROUTE, "--routes", "--size").stdout
+  segments = [s for s in ccs.database()["TOYOTA_RAV4_TSS2"] if s.startswith(ROUTE + "/")]
+  here = ccs.downloaded().intersection(segments)  # the route's three test segments, and any others fetched
+  assert set(SEGMENTS) <= here
+  st = [stats(ccs.local_path(s)) for s in here]
+  seconds, events, frames = (sum(x[k] for x in st) for k in ("seconds", "events", "frames"))
+  assert out.startswith(f"**{ROUTE}** (TOYOTA_RAV4_TSS2): {len(segments)} segments, 1 routes, 1 dongles")
+  assert f"downloaded: {len(here)} segments" in out and f"{seconds:.1f} s, {events} events, {frames} CAN frames" in out
+  size = sum(ccs.sizes(segments).values())
+  assert f"download size: {size / 1e6:.1f} MB" in out
+  row = next(line for line in out.splitlines() if line.startswith(f"| {ROUTE} |"))
+  cells = row.strip("| ").split(" | ")
+  assert cells[1:] == ["TOYOTA_RAV4_TSS2", str(len(segments)), str(len(here)), f"{seconds:.1f}", str(events),
+                       str(frames), f"{size / 1e6:.1f} MB"]
+
+
+def test_ccs_segments_and_download(route_dir):
+  route = MAZDA.rsplit("/", 1)[0]
+  assert run("ccs", "segments", route).stdout.splitlines() == [MAZDA]
+  assert run("ccs", "segments", route, "--present", "--path").stdout.strip() == str(ccs.local_path(MAZDA))
+  assert run("ccs", "segments", route, "--missing").stdout == ""
+  a = run("ccs", "segments", "MAZDA_CX9_2021", "--n", "3", "--seed", "1").stdout.splitlines()
+  assert len(a) == 3 and a == run("ccs", "segments", "MAZDA_CX9_2021", "--n", "3", "--seed", "1").stdout.splitlines()
+  assert set(a) <= set(ccs.database()["MAZDA_CX9_2021"])
+  assert "give --n" in run("ccs", "segments", route, "--seed", "1", code=2).output
+  assert "not both" in run("ccs", "segments", route, "--present", "--missing", code=2).output
+  assert "'8a9d' is not a platform" in run("ccs", "segments", "8a9d", code=1).output
+  result = run("ccs", "download", route)
+  assert "downloading 0 of 1 segments" in result.stderr and "0 downloaded, 1 were already there" in result.stderr
+
+
 def test_ccs_segments_come_out_in_segment_order():
   """9 before 10, not after it as by name"""
   nine, ten = (f"4c29401091968353/0000007c--1515ec048b/{n}" for n in (9, 10))
