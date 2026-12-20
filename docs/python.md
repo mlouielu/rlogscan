@@ -195,11 +195,14 @@ tab = Route([P]).msg("ENGINE_DATA", src=0)              # the DBC picked from ca
 tab["t"], tab["SPEED"]
 ```
 
-On one CX-5 segment, with identical results:
+| One segment, best of 5 | LogReader | rlogscan | |
+|---|---|---|---|
+| an event's field (`carState.vEgo`) | 0.161 s | 0.030 s | 5× |
+| a CAN signal, through `Route` (DBC selection included) | 0.758 s, with CANParser | 0.044 s | 17× |
+| a CAN signal, through `Log.can()` and `decode` | 0.758 s, with CANParser | 0.033 s | 23× |
 
-| | LogReader | rlogscan |
-|---|---|---|
-| an event's field | 0.10 s | 0.014 s |
-| a CAN signal | 0.50 s, with CANParser | 0.06 s through `Route` (DBC selection included), 0.011 s with `Log.can()` and `decode` |
+Timed on segment 1 of openpilot's public demo route, `5beb9b58bd12b691/0000010a--a51155e496`: a full rlog of 60 s,
+83,323 events and 424,673 CAN frames, read for `BrakeSysFeatures.Veh_V_ActlBrk`, with identical results. On a
+commaCarSegments segment, which logs CAN and little else, the CAN signal is 34 to 46 times faster.
 
 LogReader is still the tool for routes by name from comma connect, and for whole message objects.

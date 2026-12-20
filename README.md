@@ -146,10 +146,16 @@ t, speed = tab["t"], tab["SPEED"]
 </tr>
 </table>
 
-Same values either way; the tests compare them. rlogscan returns numpy arrays with times, and on one CX-5 segment
-takes 0.014 s for the event field (LogReader: 0.10 s) and 0.06 s for the CAN signal (LogReader with CANParser:
-0.50 s). LogReader is still the tool for routes by name from comma connect, and for whole message objects. See
-[Coming from LogReader](docs/python.md#coming-from-logreader).
+| One segment, best of 5 | LogReader | rlogscan | |
+|---|---|---|---|
+| an event's field (`carState.vEgo`) | 0.161 s | 0.030 s | 5× |
+| a CAN signal, through `Route` | 0.758 s, with CANParser | 0.044 s | 17× |
+| a CAN signal, through `Log.can()` and `decode` | 0.758 s, with CANParser | 0.033 s | 23× |
+
+Timed on segment 1 of openpilot's public demo route, `5beb9b58bd12b691/0000010a--a51155e496`: a full rlog of 60 s,
+83,323 events and 424,673 CAN frames, read for `BrakeSysFeatures.Veh_V_ActlBrk`. Both sides give the same values,
+and the tests compare them. LogReader is still the tool for routes by name from comma connect, and for whole message
+objects. See [Coming from LogReader](docs/python.md#coming-from-logreader).
 
 ## License
 
