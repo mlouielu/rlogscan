@@ -153,7 +153,7 @@ accel = r.msg("CRZ_INFO", src=0)["ACCEL_CMD"]
 </tr>
 </table>
 
-Both give the same values, and the tests compare them; rlogscan is 12 to 58 times faster on CAN (see
+Both give the same values, and the tests compare them; rlogscan is 12 to 57 times faster on CAN (see
 [Benchmark](#benchmark)). LogReader is still the tool for routes by name from comma connect, and for whole message
 objects. See [Coming from LogReader](docs/python.md#coming-from-logreader).
 
@@ -169,16 +169,17 @@ uv run bench/vs_logreader.py ccs:MAZDA_CX5_2022 --root ~/ccs
 
 | 100 segments of 93 routes, 135 MB | LogReader | rlogscan | faster |
 |---|---|---|---|
-| an event's fields: `pandaStates` voltage, current | 1.97 s | 0.97 s | 2.0× |
-| every CAN frame | 54.38 s | 0.94 s | 58× |
-| a CAN signal: `ENGINE_DATA.SPEED` | 50.04 s | 1.16 s | 43× |
-| every signal of 3 messages: `ENGINE_DATA`, `CRZ_INFO`, `CRZ_CTRL` | 58.04 s | 1.21 s | 48× |
-| a CAN signal, 8 threads | 50.04 s | 0.37 s | 137× |
+| an event's fields: `pandaStates` voltage, current | 2.00 s | 1.10 s | 1.8× |
+| every CAN frame | 54.63 s | 0.96 s | 57× |
+| a CAN signal: `ENGINE_DATA.SPEED` | 49.71 s | 1.15 s | 43× |
+| every signal of 3 messages: `ENGINE_DATA`, `CRZ_INFO`, `CRZ_CTRL` | 58.44 s | 1.22 s | 48× |
+| a CAN signal, both on 8 threads | 55.68 s | 0.36 s | 153× |
 
 Values agree on all 100 segments.
 
-Each task reads each segment from its file, one after another; the last row reads them on 8 threads, which run in
-parallel because rlogscan's reader and zstd release the GIL. A commaCarSegments log is mostly CAN. A drive's full
+Each task reads each segment from its file, one after another. The last row runs both on the same 8 threads:
+LogReader gains nothing, since its decoding holds the GIL, while rlogscan's reader and zstd release it and run in
+parallel. A commaCarSegments log is mostly CAN. A drive's full
 rlog has every service: on segment 1 of openpilot's public demo route (`5beb9b58bd12b691/0000010a--a51155e496`,
 83,323 events), three `carState` fields are 6.7 times faster, every CAN frame 21 times, a CAN signal 12 times and
 every signal of 3 messages 14 times.
