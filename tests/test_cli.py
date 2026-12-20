@@ -145,6 +145,7 @@ def test_plot_overlays_each_signals_srcs(route_dir, tmp_path):
   t = tab["t"]  # a value is drawn held for 5 mean intervals at most: past that, a gap
   assert first["hold"] == pytest.approx(5 * (t[-1] - t[0]) / (len(t) - 1))
   assert [s["name"] for s in data["segments"]] == SEGMENTS and data["segments"][0]["t"] == 0
+  assert [s["n"] for s in data["segments"]] == [11, 12, 13]  # the readout's "seg N +s"
   assert "5 series in 3 panels" in result.stderr and "<script src" not in out.read_text()  # nothing from outside
   run("plot", route_dir, "--event", "carState:vEgo", "--out", out)
   assert plotted(out)["panels"][0]["title"] == "carState.vEgo"
@@ -203,6 +204,26 @@ def test_stopgo_charts_the_launch_to_after_or_the_next_stop_with_each_partys_cru
   out = tmp_path / "s.html"
   run("stopgo", ccs.local_path(STOCK_MRCC), "--after", "8", "--out", out)
   assert "--after" in run("stopgo", ccs.local_path(STOCK_MRCC), "--after", "0", "--out", out, code=2).output
+
+
+def test_stopgo_positions_are_seg_and_route_time_as_segment_start_has_them(route_dir):
+  """seg N +s from the segment's own start (Segment.start) and route time from the first segment's, across
+  segment boundaries; a card quotes its standstill and its go so, its summary row too"""
+  import types
+
+  from rlogscan.stopgo import view, where
+  r = Route(route_dir)
+  starts = [seg.start for seg in r.segments]
+  data = types.SimpleNamespace(starts=starts, names=[seg.name for seg in r.segments])
+  for g, n in enumerate((11, 12, 13)):
+    t = starts[g] + 5.25
+    assert where(data, t) == f"seg {n} +5.25 ({t - starts[0]:.2f} s)"
+  assert where(data, starts[1] - 1e-6).startswith("seg 11 +")  # just before a start: still the one before
+  page, cards = view(Route([ccs.fetch(STOCK_MRCC)]))
+  c = cards[1]
+  moving = c["stop"]["t1"] - c["stop"]["t0"] + c["stop"]["in_segment"]
+  assert c["where"] == f"standstill seg 20 +47.22 ({c['t0']:.2f} s) · moving seg 20 +{moving:.2f} ({moving:.2f} s)"
+  assert '"segments":[{"n":20,"t":0.0}]' in page and '"cells":["seg 20 +47.22 (47.22 s)"' in page
 
 
 def test_stopgo_of_the_radar_alone_holding_and_launching(tmp_path):

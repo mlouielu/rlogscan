@@ -23,6 +23,8 @@ from typing import NamedTuple
 
 import numpy as np
 
+from rlogscan.route import segment_key
+
 GAS_BEFORE_RESUME = 1.0  # s: gas pressed this close before the car moves is the driver resuming
 STOP_WINDOW = (-6.0, 7.0)  # s around the standstill
 LAUNCH_BEFORE = 1.5  # s before the go
@@ -582,6 +584,19 @@ def position(data: Data, t: float) -> str:
   return f"{data.names[g]} +{t - data.starts[g]:.2f} s (route {t - data.starts[0]:.2f} s)"
 
 
+def _number(data: Data, g: int) -> int:
+  """segment g's number, as its name gives it (<route>--<n>, dongle/route/<n>); its place in the route if none"""
+  n = segment_key(data.names[g])[1]
+  return n if n >= 0 else g
+
+
+def where(data: Data, t: float) -> str:
+  """t as a position to quote and find: seg N +s (route s), s from the segment's start as Segment.start has it, the
+  route's from its first segment's"""
+  g = max(int(np.searchsorted(data.starts, t, side="right") - 1), 0)
+  return f"seg {_number(data, g)} +{t - data.starts[g]:.2f} ({t - data.starts[0]:.2f} s)"
+
+
 def sentence(k: int, stop: dict, card: dict, data: Data) -> str:
   t0 = stop["t0"]
   parts = [f"Stop {k}", position(data, t0), f"stood {stop['hold']:.1f} s"]
@@ -686,10 +701,13 @@ def view(route, title: str | None = None, after: float = AFTER_GO) -> tuple[str,
       if stop["ended"]:
         end = min(after, until - launch[0])
         charts.append(_chart("Launch", launch[1], launch[0], -LAUNCH_BEFORE, max(end, 0.5), data, card, t0))
-    cards.append({"sentence": sentence(k, stop, card, data), "position": position(data, t0), "flags": card["flags"],
-                  "milestones": milestones, "charts": charts, "stop": stop, "describe": card})
+    places = f"standstill {where(data, t0)}" + (f" · {launch[1].removeprefix('the ')} {where(data, launch[0])}"
+                                                 if stop["ended"] else "")
+    cards.append({"sentence": sentence(k, stop, card, data), "position": position(data, t0), "where": places,
+                  "t0": t0 - data.starts[0], "flags": card["flags"], "milestones": milestones, "charts": charts,
+                  "stop": stop, "describe": card})
     delays = card["delays"]
-    cells = [position(data, t0).split(" (")[0], f"{stop['hold']:.1f} s", card["launched_by"],
+    cells = [where(data, t0), f"{stop['hold']:.1f} s", card["launched_by"],
              str(card["wavers"]), *[_seconds(delays.get(d)) for d in delay_names], "; ".join(card["flags"]) or "-"]
     pulse_missing = "no unlatch pulse" in card["flags"]
     bad = [False, False, card["launched_by"] != "openpilot", card["wavers"] > 0,
@@ -698,4 +716,5 @@ def view(route, title: str | None = None, after: float = AFTER_GO) -> tuple[str,
   summary = {"columns": ["stop", "stood", "launched by", "wavers", *delay_names, "flags"], "rows": rows}
   name = data.names[0].rsplit("--", 1)[0] if data.names else ""
   page_cards = [{k: v for k, v in c.items() if k not in ("stop", "describe")} for c in cards]
-  return page(title or f"stop and go: {name}", summary, page_cards, data.notes), cards
+  segments = [{"n": _number(data, g), "t": start - data.starts[0]} for g, start in enumerate(data.starts)]
+  return page(title or f"stop and go: {name}", summary, page_cards, data.notes, segments), cards
