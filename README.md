@@ -101,7 +101,7 @@ More in the [command line](docs/cli.md), [commaCarSegments](docs/ccs.md) and [Py
 
 ### LogReader and rlogscan
 
-The same two reads from one rlog, an event's field and a CAN signal:
+The same reads from one rlog: an event's fields, and signals of two CAN messages.
 
 <table>
 <tr><th>LogReader</th><th>rlogscan</th></tr>
@@ -115,17 +115,20 @@ from opendbc.can.parser import CANParser
 
 lr = list(LogReader("rlog.zst"))
 
-# an event's field
-v_ego = [(m.logMonoTime * 1e-9, m.carState.vEgo)
-         for m in lr if m.which() == "carState"]
+# an event's fields
+cs = [(m.logMonoTime * 1e-9, m.carState.vEgo,
+       m.carState.aEgo, m.carState.steeringAngleDeg)
+      for m in lr if m.which() == "carState"]
 
-# a CAN signal, through the DBC you name
+# CAN signals, through the DBC you name
 frames = [(m.logMonoTime,
            [(c.address, c.dat, c.src) for c in m.can])
           for m in lr if m.which() == "can"]
-cp = CANParser("mazda_2017", [("ENGINE_DATA", math.nan)], 0)
+cp = CANParser("mazda_2017", [("ENGINE_DATA", math.nan),
+                              ("CRZ_INFO", math.nan)], 0)
 cp.update(frames)
 speed = cp.vl_all["ENGINE_DATA"]["SPEED"]
+accel = cp.vl_all["CRZ_INFO"]["ACCEL_CMD"]
 ```
 
 </td>
@@ -135,19 +138,22 @@ speed = cp.vl_all["ENGINE_DATA"]["SPEED"]
 from rlogscan.reader import Log
 from rlogscan.route import Route
 
-# an event's field
-t, a = Log("rlog.zst").get("carState", ["vEgo"])
+# an event's fields
+t, a = Log("rlog.zst").get(
+  "carState", ["vEgo", "aEgo", "steeringAngleDeg"])
 
-# a CAN signal, through the DBC the car's port picks
-tab = Route(["rlog.zst"]).msg("ENGINE_DATA", src=0)
-t, speed = tab["t"], tab["SPEED"]
+# CAN signals, through the DBC the car's port picks;
+# the route reads the frames once
+r = Route(["rlog.zst"])
+speed = r.msg("ENGINE_DATA", src=0)["SPEED"]
+accel = r.msg("CRZ_INFO", src=0)["ACCEL_CMD"]
 ```
 
 </td>
 </tr>
 </table>
 
-Both give the same values, and the tests compare them; rlogscan is 13 to 50 times faster on CAN (see
+Both give the same values, and the tests compare them; rlogscan is 12 to 58 times faster on CAN (see
 [Benchmark](#benchmark)). LogReader is still the tool for routes by name from comma connect, and for whole message
 objects. See [Coming from LogReader](docs/python.md#coming-from-logreader).
 
@@ -163,21 +169,24 @@ uv run bench/vs_logreader.py ccs:MAZDA_CX5_2022 --root ~/ccs
 
 | 100 segments of 93 routes, 135 MB | LogReader | rlogscan | faster |
 |---|---|---|---|
-| an event's field, `pandaStates.voltage` | 1.96 s | 1.30 s | 2× |
-| every CAN frame | 52.05 s | 1.05 s | 50× |
-| a CAN signal, `ENGINE_DATA.SPEED` | 50.04 s | 1.19 s | 42× |
-| a CAN signal, 8 threads | 50.04 s | 0.34 s | 146× |
+| an event's fields: `pandaStates` voltage, current | 1.97 s | 0.97 s | 2.0× |
+| every CAN frame | 54.38 s | 0.94 s | 58× |
+| a CAN signal: `ENGINE_DATA.SPEED` | 50.04 s | 1.16 s | 43× |
+| every signal of 3 messages: `ENGINE_DATA`, `CRZ_INFO`, `CRZ_CTRL` | 58.04 s | 1.21 s | 48× |
+| a CAN signal, 8 threads | 50.04 s | 0.37 s | 137× |
 
 Values agree on all 100 segments.
 
 Each task reads each segment from its file, one after another; the last row reads them on 8 threads, which run in
 parallel because rlogscan's reader and zstd release the GIL. A commaCarSegments log is mostly CAN. A drive's full
 rlog has every service: on segment 1 of openpilot's public demo route (`5beb9b58bd12b691/0000010a--a51155e496`,
-83,323 events), `carState.vEgo` is 7 times faster, every CAN frame 22 times and a CAN signal 13 times.
+83,323 events), three `carState` fields are 6.7 times faster, every CAN frame 21 times, a CAN signal 12 times and
+every signal of 3 messages 14 times.
 
 ```sh
 # any rlogs, with an event and a CAN signal of their car
-uv run bench/vs_logreader.py rlog.zst --event carState --field vEgo --msg BrakeSysFeatures --signal Veh_V_ActlBrk
+uv run bench/vs_logreader.py rlog.zst --event carState --fields vEgo,aEgo --msg BrakeSysFeatures \
+  --signal Veh_V_ActlBrk --msgs BrakeSysFeatures,EngVehicleSpThrottle2
 ```
 
 ## License

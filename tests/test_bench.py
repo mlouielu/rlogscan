@@ -15,6 +15,6 @@ def test_bench_agrees_with_logreader():
   out = subprocess.run([sys.executable, "-W", "ignore", str(BENCH), str(path)], capture_output=True, text=True,
                        check=True).stdout
   rows = [line for line in out.splitlines() if line.startswith(("| `", "| every"))]
-  assert len(rows) == 4, out
-  assert all(row.endswith("| 1 of 1 segments |") for row in rows[:3]), out
+  assert len(rows) == 5, out
+  assert all(row.endswith("| 1 of 1 segments |") for row in rows[:4]), out
   assert out.startswith("1 segments") and "through mazda_2017, bus 0" in out

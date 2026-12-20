@@ -30,21 +30,22 @@ from opendbc.can.parser import CANParser
 from openpilot.tools.lib.logreader import LogReader
 
 
-def lr_event(path, event, field):
+def lr_event(path, event, fields):
   out = []
   for m in LogReader(str(path)):
     if m.which() == event:
       v = getattr(m, event)
-      out += [getattr(x, field) for x in v] if hasattr(v, "__len__") else [getattr(v, field)]  # a list, or one
+      items = v if hasattr(v, "__len__") else [v]  # a list event: a row per element
+      out += [[getattr(x, f) for f in fields] for x in items]
   return out
 
 
-def rls_event(path, event, field):
+def rls_event(path, event, fields):
   log = Log(path)
   try:
-    return log.get(event, [field])[1][:, 0]
+    return log.get(event, fields)[1]
   except (KeyError, ValueError):  # an event that is a list: a row per element
-    return log.get(event, [field], path=[ALL])[1][:, 0]
+    return log.get(event, fields, path=[ALL])[1]
 
 
 def lr_frames(path):
@@ -67,6 +68,33 @@ def lr_signal(path, dbc, msg, signal, bus):
 
 def rls_signal(path, msg, signal, bus):
   return Route([path]).msg(msg, src=bus)[signal]
+
+
+def lr_messages(path, dbc, msgs, bus):
+  """every signal of several messages, through one parser over the frames read once"""
+  frames = [(m.logMonoTime, [(c.address, c.dat, c.src) for c in m.can]) for m in LogReader(str(path))
+            if m.which() == "can"]
+  cp = CANParser(dbc, [(msg, math.nan) for msg in msgs], bus)
+  for st in cp.message_states.values():
+    st.ignore_checksum = st.ignore_counter = True
+  cp.update(frames)
+  return {msg: cp.vl_all[msg] for msg in msgs}
+
+
+def rls_messages(path, msgs, bus):
+  """every signal of several messages: the route reads the frames once, and decodes each message from them"""
+  r = Route([path])
+  return {msg: r.msg(msg, src=bus) for msg in msgs}
+
+
+def same_messages(x, y) -> bool:
+  return all(np.array_equal(np.asarray(v, float), y[msg][sig]) for msg in x for sig, v in x[msg].items())
+
+
+def times(a: float, b: float) -> str:
+  """how many times faster b is than a: one decimal below 10"""
+  r = a / b
+  return f"{r:.1f}×" if r < 10 else f"{r:.0f}×"
 
 
 def timed(fn, paths):
@@ -104,9 +132,11 @@ def main():
   ap.add_argument("--seed", type=int, default=0)
   ap.add_argument("--root", help="where CCS segments are (or go): else RLOGSCAN_CCS")
   ap.add_argument("--event", default="pandaStates")
-  ap.add_argument("--field", default="voltage")
+  ap.add_argument("--fields", default="voltage,current", help="the event's fields, comma-separated")
   ap.add_argument("--msg", default="ENGINE_DATA")
   ap.add_argument("--signal", default="SPEED")
+  ap.add_argument("--msgs", default="ENGINE_DATA,CRZ_INFO,CRZ_CTRL",
+                  help="several messages to read every signal of, comma-separated")
   ap.add_argument("--bus", type=int, default=0)
   ap.add_argument("--workers", type=int, default=8)
   args = ap.parse_args()
@@ -119,6 +149,7 @@ def main():
   for p in paths:  # into the page cache, for both
     p.read_bytes()
 
+  fields, msgs = args.fields.split(","), args.msgs.split(",")
   rows = []
   def task(name, lr_fn, rls_fn, same):
     (ta, a), (tb, b) = timed(lr_fn, paths), timed(rls_fn, paths)
@@ -126,24 +157,26 @@ def main():
     rows.append((name, ta, tb, agree))
     return b
 
-  task(f"`{args.event}.{args.field}`", lambda p: lr_event(p, args.event, args.field),
-       lambda p: rls_event(p, args.event, args.field), lambda x, y: np.array_equal(np.asarray(x, float), y))
+  task(f"`{args.event}`: {', '.join(fields)}", lambda p: lr_event(p, args.event, fields),
+       lambda p: rls_event(p, args.event, fields),
+       lambda x, y: np.array_equal(np.asarray(x, float).reshape(len(x), len(fields)), y))
   task("every CAN frame", lr_frames, rls_frames,
        lambda x, y: len(x) == len(y.t) and all(a == int(b) for (a, _, _), b in zip(x, y.address, strict=True)))
   task(f"`{args.msg}.{args.signal}`", lambda p: lr_signal(p, dbc, args.msg, args.signal, args.bus),
        lambda p: rls_signal(p, args.msg, args.signal, args.bus), lambda x, y: np.array_equal(np.asarray(x, float), y))
-  tc, _ = threaded(lambda p: rls_signal(p, args.msg, args.signal, args.bus), paths, args.workers)
   lr_signal_time = rows[-1][1]
+  task(f"every signal of {', '.join(msgs)}", lambda p: lr_messages(p, dbc, msgs, args.bus),
+       lambda p: rls_messages(p, msgs, args.bus), same_messages)
+  tc, _ = threaded(lambda p: rls_signal(p, args.msg, args.signal, args.bus), paths, args.workers)
 
   routes = len({p.parent.parent for p in paths})
-  print(f"{len(paths)} segments of {routes} routes, {mb:,.0f} MB of rlog.zst; `{args.msg}` through {dbc}, "
-        f"bus {args.bus}\n")
+  print(f"{len(paths)} segments of {routes} routes, {mb:,.0f} MB of rlog.zst; CAN through {dbc}, bus {args.bus}\n")
   print("| task | LogReader | rlogscan | faster | values agree |")
   print("|---|---|---|---|---|")
   for name, ta, tb, agree in rows:
-    print(f"| {name} | {ta:.2f} s | {tb:.2f} s | {ta / tb:.0f}× | {agree} of {len(paths)} segments |")
+    print(f"| {name} | {ta:.2f} s | {tb:.2f} s | {times(ta, tb)} | {agree} of {len(paths)} segments |")
   print(f"| `{args.msg}.{args.signal}`, {args.workers} threads | {lr_signal_time:.2f} s | {tc:.2f} s | "
-        f"{lr_signal_time / tc:.0f}× | |")
+        f"{times(lr_signal_time, tc)} | |")
 
 
 if __name__ == "__main__":

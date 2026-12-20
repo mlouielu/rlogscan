@@ -196,6 +196,6 @@ tab["t"], tab["SPEED"]
 ```
 
 Both give the same values. For timings, over 100 commaCarSegments segments and on a full rlog, see the README's
-benchmark and `bench/vs_logreader.py`: 13 to 50 times faster on CAN.
+benchmark and `bench/vs_logreader.py`: 12 to 58 times faster on CAN.
 
 LogReader is still the tool for routes by name from comma connect, and for whole message objects.
