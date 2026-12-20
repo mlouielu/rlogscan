@@ -11,11 +11,14 @@ from the command line or Python.
 ```sh
 # an openpilot checkout, and where commaCarSegments downloads go
 export OPENPILOT_ROOT=~/openpilot RLOGSCAN_CCS=~/ccs
+
+# build, then put rlogscan on the PATH
 uv sync && uv pip install --python .venv comma-deps-capnproto
 .venv/bin/python build.py --gen-cereal && source .venv/bin/activate
 
 # one public CX-5 segment
 rlogscan ccs download MAZDA_CX5_2022 --n 1 --seed 0
+
 # its rate, gaps and each signal's values
 rlogscan check ccs:MAZDA_CX5_2022 --msg CRZ_CTRL --src 0 --no-download
 ```
@@ -31,10 +34,13 @@ rlogscan check ccs:MAZDA_CX5_2022 --msg CRZ_CTRL --src 0 --no-download
 ```sh
 # the venv, with the rlogscan command in .venv/bin
 uv sync
+
 # capnproto: its capnpc, headers and libraries
 uv pip install --python .venv comma-deps-capnproto
+
 # cereal's C++ into the checkout, then the reader
 .venv/bin/python build.py --gen-cereal
+
 # the checkout and the build it found
 .venv/bin/rlogscan info
 ```
@@ -78,6 +84,8 @@ rate src 0: 50.0 Hz, longest gap 0.031 s (`b36f9b30a01c8521/0000054e--883510d70d
 ```sh
 # a public CX-5 segment with two stops
 rlogscan ccs download ffb6de6f9b0bfadf/0000000a--5aa760d83e/20
+
+# each stop: where SPEED == 0 held, row after row
 rlogscan runs $RLOGSCAN_CCS/segments/ffb6de6f9b0bfadf/0000000a--5aa760d83e/20/rlog.zst \
   --msg ENGINE_DATA --src 0 --where "SPEED == 0"
 ```
