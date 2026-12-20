@@ -18,6 +18,9 @@ For *using* rlogscan, see `skills/rlogscan/SKILL.md` and the README. This file i
 - `rlogscan/stopgo.py`: stops from carState and their chain of milestones (`describe`); a brand's rows and
   milestones are data in `BRAND_ROWS` and `BRAND_MILESTONES`. `rlogscan/cards.py`: the stopgo page, a card per stop.
 - `rlogscan/cli.py`: the click CLI. Each command is a thin layer over the Python API.
+- `docs/`: the user docs, Markdown pages built by Sphinx (MyST, Furo) and published to GitHub Pages from main. The
+  README keeps only the essentials and links there. Outputs shown in the docs are real, from the public segment
+  `ffb6de6f9b0bfadf/0000000a--5aa760d83e/20` against upstream openpilot: rerun them when a command's output changes.
 
 ## Build and test
 
