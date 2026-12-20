@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 from rlogscan import env
-from rlogscan.reader import ALL, BUILT_CEREAL_HASH, Log, picked
+from rlogscan.reader import ALL, BUILT_CEREAL_HASH, Log, picked, read_words
 
 
 def seconds(mono_times):
@@ -117,6 +117,94 @@ def test_all_on_can_matches_frames(log):
   t2, a = log.get("can", ["address", "src"], path=[ALL])
   np.testing.assert_array_equal(t2, t)
   np.testing.assert_array_equal(a, np.stack([addr, src], axis=1))
+
+
+def through_reader(f):
+  """f() with every event read through a capnp reader, not from its words"""
+  was = read_words(False)
+  try:
+    return f()
+  finally:
+    read_words(was)
+
+
+def test_reads_from_words_equal_the_reader(segment, log):
+  keys = sorted({(int(s), int(a)) for s, a in zip(*log.can()[2:0:-1], strict=True) if a < 2048})
+  jobs = [lambda: tuple(log.can()), lambda: tuple(log.can("sendcan")), lambda: picked(log.raw, keys)[:3],
+          lambda: log.get("carParams", ["wheelbase", "steerControlType", "openpilotLongitudinalControl", "flags"])]
+  for job in jobs:
+    for a, b in zip(job(), through_reader(job), strict=True):
+      np.testing.assert_array_equal(a, b)
+
+
+def far_root(raw: bytes) -> bytes:
+  """every one-segment message of the rlog rewritten with its root behind a far pointer in a second segment, as a
+  writer may lay it out: the same events, which reads from words must leave to the reader"""
+  out, at = [], 0
+  while at < len(raw):
+    count = int.from_bytes(raw[at:at + 4], "little") + 1
+    sizes = [int.from_bytes(raw[at + 4 + 4 * i:at + 8 + 4 * i], "little") for i in range(count)]
+    header = (count + 2) // 2 * 8
+    body = raw[at + header:at + header + 8 * sum(sizes)]
+    at += header + len(body)
+    if count != 1:
+      out.append(raw[at - header - len(body):at])
+      continue
+    far = (2 | (1 << 32)).to_bytes(8, "little")  # a far pointer to word 0 of segment 1, its landing pad
+    out.append((1).to_bytes(4, "little") + (1).to_bytes(4, "little") + sizes[0].to_bytes(4, "little") + bytes(4)
+               + far + body)  # the old root pointer lands as the pad: offsets relative to it are unchanged
+  return b"".join(out)
+
+
+def test_reads_from_words_on_defaults_missing_structs_and_far_roots():
+  """fields with a default (XORed into their bits), a struct missing down a path (a row of NaN), a short CAN frame,
+  and the same events behind far root pointers (through the reader): equal to the reader's, and right"""
+  env.use_openpilot()
+  from openpilot.cereal import log as capnp_log
+  events = []
+  for i, (track, lead) in enumerate([(5, True), (None, True), (None, False)]):
+    e = capnp_log.Event.new_message(logMonoTime=1_000_000_000 + i)
+    rs = e.init("radarState")
+    if lead:
+      ld = rs.init("leadOne")
+      ld.dRel = 10.0 + i
+      if track is not None:
+        ld.radarTrackId = track
+    events.append(e)
+  for i, ok in enumerate([None, False]):
+    e = capnp_log.Event.new_message(logMonoTime=2_000_000_000 + i)
+    k = e.init("liveLocationKalmanDEPRECATED")
+    if ok is not None:
+      k.inputsOK = ok
+    events.append(e)
+  e = capnp_log.Event.new_message(logMonoTime=3_000_000_000)
+  frames = e.init("can", 3)
+  for f, (address, src, dat) in zip(frames, [(0x21B, 0, bytes(range(8))), (0x7FF, 2, b"\x01\x02\x03\x04"),
+                                             (0x123, 128, b"")], strict=True):
+    f.address, f.src, f.dat = address, src, dat
+  events.append(e)
+  raw = b"".join(e.to_bytes() for e in events)
+
+  def reads(lg):
+    return [lg.get("radarState", ["radarTrackId", "dRel"], path=["leadOne"]),
+            lg.get("liveLocationKalmanDEPRECATED", ["inputsOK", "posenetOK"]), tuple(lg.can()),
+            picked(lg.raw, [(0, 0x21B), (2, 0x7FF)])[:3]]
+
+  got = reads(Log(raw=raw))
+  _, a = got[0]
+  np.testing.assert_array_equal(a, [[5, 10], [-1, 11], [np.nan, np.nan]])
+  np.testing.assert_array_equal(got[1][1], [[1, 1], [0, 1]])
+  _, addr, src, dat, length = got[2]
+  np.testing.assert_array_equal(addr, [0x21B, 0x7FF, 0x123])
+  np.testing.assert_array_equal(src, [0, 2, 128])
+  np.testing.assert_array_equal(length, [8, 4, 0])
+  assert dat[1] == 0x04030201 and len(got[3][0]) == 1  # picked keeps 8-byte frames only
+  far = far_root(raw)
+  assert far != raw
+  for other in (through_reader(lambda: reads(Log(raw=raw))), reads(Log(raw=far))):
+    for x, y in zip(got, other, strict=True):
+      for p, q in zip(x, y, strict=True):
+        np.testing.assert_array_equal(p, q)
 
 
 def test_span(segment, log):

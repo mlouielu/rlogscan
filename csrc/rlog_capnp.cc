@@ -1,6 +1,11 @@
-// rlogs through the Cap'n Proto C++ library, for rlogscan/reader.py: every pointer is followed and checked by capnp
-// itself and every field is found by name in cereal's compiled-in schema, so no hand-kept offsets and no schema file
-// read at runtime.
+// rlogs through the Cap'n Proto C++ library, for rlogscan/reader.py: every field is found by name in cereal's
+// compiled-in schema, so no hand-kept offsets and no schema file read at runtime.
+//
+// The hot reads skip capnp's reader where the words are laid out simply: an event's union member and time (to skip
+// the others), CAN frames, and number / bool / enum fields of an event's own struct are read from the words at the
+// schema's offsets, every pointer checked to stay inside its segment. An event laid out otherwise (a far pointer,
+// a section past its segment) goes through a reader, as does every event with rlog_fast(0), the reference the
+// reads from words are tested against.
 //
 //   rlog_span     the first and last event time, and the number of events, initData left out
 //   rlog_can      every frame of Event.can (or sendcan): time, address, src, first 8 data bytes, data length
@@ -8,6 +13,7 @@
 //   rlog_fields   any Event member's fields by name, down a path of struct / list fields (the dynamic API)
 //   rlog_text     a Text field by name, down such a path
 //   rlog_cereal_hash  the hash of the cereal C++ this was built from (RLOGSCAN_CEREAL_HASH, set by build.py)
+//   rlog_fast     reads from words on or off
 //   rlog_abi      the version of these signatures
 //
 // Build: see build.py
@@ -64,14 +70,81 @@ const uint32_t DISCRIMINANT = capnp::Schema::from<cereal::Event>().getProto().ge
 const uint32_t MONO_TIME =
     capnp::Schema::from<cereal::Event>().getFieldByName("logMonoTime").getProto().getSlot().getOffset();
 
-// What a message's words say without building a reader: its length (header and segments), and its Event's union
-// member and logMonoTime from the root struct's data section. ok false when the message isn't laid out simply (a
-// far root pointer, segments past the end of the buffer): the caller builds a reader for it then
+// The words of a message's first segment, which the pointers read from words must stay inside
+struct Seg {
+  const capnp::word *begin = nullptr;
+  size_t words = 0;
+};
+
+// A struct's data and pointer sections; a null pointer gives an empty one, whose fields all read as their defaults
+struct Ref {
+  const capnp::word *data = nullptr;
+  uint32_t data_words = 0, ptr_words = 0;
+};
+
+uint64_t load64(const capnp::word *w) {
+  uint64_t v;
+  memcpy(&v, w, 8);
+  return v;
+}
+
+// The struct the pointer at `at` points to: false unless it is null or a struct pointer whose target lies in s
+bool struct_at(const Seg &s, const capnp::word *at, Ref &r) {
+  r = Ref{};
+  uint64_t ptr = load64(at);
+  if (ptr == 0) return true;
+  if ((ptr & 3) != 0) return false;  // a list, far or capability pointer
+  int64_t index = (at - s.begin) + 1 + (static_cast<int32_t>(ptr & 0xffffffffu) >> 2);
+  r.data_words = (ptr >> 32) & 0xffff;
+  r.ptr_words = ptr >> 48;
+  if (index < 0 || static_cast<size_t>(index) + r.data_words + r.ptr_words > s.words) return false;
+  r.data = s.begin + index;
+  return true;
+}
+
+// A list: capnp's element size code (2 bytes, 7 structs after a tag word), its count (for 7, the words after the
+// tag) and its first word
+struct List {
+  const capnp::word *at = nullptr;
+  uint32_t size = 0, count = 0;
+};
+
+// The list the pointer at `at` points to: false unless it is null or a list of bytes or structs that lies in s
+bool list_at(const Seg &s, const capnp::word *at, List &l) {
+  l = List{};
+  uint64_t ptr = load64(at);
+  if (ptr == 0) return true;
+  if ((ptr & 3) != 1) return false;
+  int64_t index = (at - s.begin) + 1 + (static_cast<int32_t>(ptr & 0xffffffffu) >> 2);
+  l.size = (ptr >> 32) & 7;
+  l.count = ptr >> 35;
+  uint64_t words = l.size == 7 ? uint64_t{l.count} + 1 : l.size == 2 ? (uint64_t{l.count} + 7) / 8 : UINT64_MAX;
+  if (words == UINT64_MAX || index < 0 || static_cast<uint64_t>(index) + words > s.words) return false;
+  l.at = s.begin + index;
+  return true;
+}
+
+// Pointer i of a struct, nullptr past its pointer section (a pointer the writer's schema didn't have: null)
+const capnp::word *pointer(const Ref &r, uint32_t i) { return i < r.ptr_words ? r.data + r.data_words + i : nullptr; }
+
+// The data section's bytes at byte offset `at` as a T, zero past its end (a field the writer's schema didn't have)
+template <typename T>
+T data_at(const Ref &r, size_t at) {
+  T v{};
+  if (at + sizeof(T) <= size_t{r.data_words} * 8) memcpy(&v, reinterpret_cast<const unsigned char *>(r.data) + at, sizeof(T));
+  return v;
+}
+
+// What a message's words say without building a reader: its length (header and segments), its Event's union member
+// and logMonoTime, and the root struct, for the reads from words below. ok false when the message isn't laid out
+// simply (a far root pointer, sections past the end of the buffer): the caller builds a reader for it then
 struct Peek {
   bool ok = false;
   size_t words = 0;
   uint16_t which = 0;
   uint64_t time = 0;
+  Seg seg;
+  Ref root;
 };
 
 Peek peek(kj::ArrayPtr<const capnp::word> rest) {
@@ -84,40 +157,171 @@ Peek peek(kj::ArrayPtr<const capnp::word> rest) {
   for (uint64_t i = 0; i < nseg; ++i) total += h[1 + i];
   if (total > rest.size()) return p;
   p.words = total;
-  const capnp::word *seg0 = rest.begin() + header;
-  size_t seg0_words = h[1];
-  if (seg0_words == 0) return p;
-  uint64_t ptr;
-  memcpy(&ptr, seg0, 8);
-  if (ptr == 0 || (ptr & 3) != 0) return p;  // null, or not a struct pointer (a far one)
-  int64_t offset = static_cast<int32_t>(ptr & 0xffffffffu) >> 2;
-  size_t data_words = (ptr >> 32) & 0xffff;
-  if (offset < 0 || 1 + offset + data_words > seg0_words) return p;
-  const auto *data = reinterpret_cast<const unsigned char *>(seg0 + 1 + offset);
-  if ((DISCRIMINANT + 1) * 2 <= data_words * 8) memcpy(&p.which, data + DISCRIMINANT * 2, 2);  // else 0, the default
-  if ((MONO_TIME + 1) * 8 <= data_words * 8) memcpy(&p.time, data + MONO_TIME * 8, 8);
+  p.seg = {rest.begin() + header, h[1]};
+  if (p.seg.words == 0 || load64(p.seg.begin) == 0 || !struct_at(p.seg, p.seg.begin, p.root)) return p;
+  p.which = data_at<uint16_t>(p.root, DISCRIMINANT * 2);  // past the data section: 0, the default
+  p.time = data_at<uint64_t>(p.root, MONO_TIME * 8);
   p.ok = true;
   return p;
 }
 
+bool g_fast = true;  // the reads from words below; off, every event goes through a reader (rlog_fast)
+
 // f(event) for every message of the rlog; with want >= 0, only those whose union member is want: the others are
-// skipped from their words, without a reader (building one per message is most of a pass over the log)
-template <typename F>
-void each_event(const unsigned char *buf, size_t bytes, F &&f, int want = -1) {
+// skipped from their words, without a reader (building one per message is most of a pass over the log). fast(peek),
+// when it returns true, has read the message from its words, and no reader is built for it
+template <typename G, typename F>
+void each_event(const unsigned char *buf, size_t bytes, int want, G &&fast, F &&f) {
   Words w(buf, bytes);
   auto rest = w.words;
   auto opts = options();
   while (rest.size() > 0) {
-    if (want >= 0) {
-      Peek p = peek(rest);
-      if (p.ok && p.which != want) {
-        rest = kj::arrayPtr(rest.begin() + p.words, rest.end());
-        continue;
-      }
+    Peek p = peek(rest);
+    if (p.ok && ((want >= 0 && p.which != want) || (g_fast && fast(p)))) {
+      rest = kj::arrayPtr(rest.begin() + p.words, rest.end());
+      continue;
     }
     capnp::FlatArrayMessageReader msg(rest, opts);
     f(msg.getRoot<cereal::Event>());
     rest = kj::arrayPtr(msg.getEnd(), rest.end());
+  }
+}
+
+bool no_fast(const Peek &) { return false; }
+
+// Where CanData keeps address, src and dat, and Event its can and sendcan lists. ok false (every CAN event through
+// a reader) unless address and src are a UInt32 and a UInt8 defaulting to 0 and dat is Data
+struct CanLayout {
+  bool ok = false;
+  uint32_t can = 0, sendcan = 0, address = 0, src = 0, dat = 0;
+};
+
+CanLayout can_layout() {
+  auto ev = capnp::Schema::from<cereal::Event>();
+  auto cd = capnp::Schema::from<cereal::CanData>();
+  auto a = cd.getFieldByName("address").getProto().getSlot();
+  auto s = cd.getFieldByName("src").getProto().getSlot();
+  auto d = cd.getFieldByName("dat").getProto().getSlot();
+  CanLayout l;
+  l.can = ev.getFieldByName("can").getProto().getSlot().getOffset();
+  l.sendcan = ev.getFieldByName("sendcan").getProto().getSlot().getOffset();
+  l.address = a.getOffset() * 4;
+  l.src = s.getOffset();
+  l.dat = d.getOffset();
+  l.ok = a.getType().which() == capnp::schema::Type::UINT32 && a.getDefaultValue().getUint32() == 0 &&
+         s.getType().which() == capnp::schema::Type::UINT8 && s.getDefaultValue().getUint8() == 0 &&
+         d.getType().which() == capnp::schema::Type::DATA;
+  return l;
+}
+
+const CanLayout CAN = can_layout();
+
+// The frames of a CAN event's list (Event pointer `slot`) from its words: frame(address, src, dat) for those
+// wanted(address, src), dat read only for them. false when the words aren't laid out simply: the caller undoes any
+// frames taken and reads the event through a reader
+template <typename W, typename E>
+bool can_words(const Peek &p, uint32_t slot, W &&wanted, E &&frame) {
+  if (!CAN.ok) return false;
+  const capnp::word *at = pointer(p.root, slot);
+  List l;
+  if (at == nullptr || !list_at(p.seg, at, l)) return false;
+  if (l.at == nullptr) return true;  // a null list: no frames
+  if (l.size != 7) return false;
+  uint64_t tag = load64(l.at);
+  if ((tag & 3) != 0) return false;
+  uint64_t n = (tag & 0xffffffffu) >> 2;
+  uint32_t dw = (tag >> 32) & 0xffff, pw = tag >> 48;
+  if (n * (uint64_t{dw} + pw) > l.count) return false;
+  const capnp::word *e = l.at + 1;
+  for (uint64_t i = 0; i < n; ++i, e += dw + pw) {
+    Ref r{e, dw, pw};
+    uint32_t address = data_at<uint32_t>(r, CAN.address);
+    uint8_t src = data_at<uint8_t>(r, CAN.src);
+    if (!wanted(address, src)) continue;
+    List d;
+    const capnp::word *dp = pointer(r, CAN.dat);
+    if (dp != nullptr && (!list_at(p.seg, dp, d) || (d.at != nullptr && d.size != 2))) return false;
+    frame(address, src, kj::arrayPtr(reinterpret_cast<const kj::byte *>(d.at), d.at ? d.count : 0));
+  }
+  return true;
+}
+
+// A number, bool or enum field of a struct read from its words: its kind, offset (in its own size; bits for a
+// bool) and default, which capnp stores XORed into the field
+struct Direct {
+  capnp::schema::Type::Which kind;
+  uint32_t offset;
+  uint64_t flip;
+};
+
+// The field read from words, when it can be: a slot (not a group) outside any union (a union member not set reads
+// as an error through the reader) of a number, bool or enum type
+bool direct(capnp::StructSchema::Field f, Direct &d) {
+  auto proto = f.getProto();
+  if (!proto.isSlot() || proto.getDiscriminantValue() != capnp::schema::Field::NO_DISCRIMINANT) return false;
+  auto slot = proto.getSlot();
+  auto v = slot.getDefaultValue();
+  using T = capnp::schema::Type;
+  d.kind = slot.getType().which();
+  d.offset = slot.getOffset();
+  switch (d.kind) {
+    case T::BOOL: d.flip = v.getBool(); return true;
+    case T::INT8: d.flip = static_cast<uint8_t>(v.getInt8()); return true;
+    case T::INT16: d.flip = static_cast<uint16_t>(v.getInt16()); return true;
+    case T::INT32: d.flip = static_cast<uint32_t>(v.getInt32()); return true;
+    case T::INT64: d.flip = static_cast<uint64_t>(v.getInt64()); return true;
+    case T::UINT8: d.flip = v.getUint8(); return true;
+    case T::UINT16: d.flip = v.getUint16(); return true;
+    case T::UINT32: d.flip = v.getUint32(); return true;
+    case T::UINT64: d.flip = v.getUint64(); return true;
+    case T::ENUM: d.flip = v.getEnum(); return true;
+    case T::FLOAT32: {
+      float x = v.getFloat32();
+      uint32_t b;
+      memcpy(&b, &x, 4);
+      d.flip = b;
+      return true;
+    }
+    case T::FLOAT64: {
+      double x = v.getFloat64();
+      memcpy(&d.flip, &x, 8);
+      return true;
+    }
+    default: return false;
+  }
+}
+
+template <typename U>
+U bits(const Ref &r, const Direct &d) {
+  return static_cast<U>(data_at<U>(r, size_t{d.offset} * sizeof(U)) ^ static_cast<U>(d.flip));
+}
+
+// As number() gives the field through the reader
+double direct_value(const Ref &r, const Direct &d) {
+  using T = capnp::schema::Type;
+  switch (d.kind) {
+    case T::BOOL: return ((data_at<uint8_t>(r, d.offset / 8) >> (d.offset % 8)) & 1) ^ d.flip;
+    case T::INT8: return static_cast<int8_t>(bits<uint8_t>(r, d));
+    case T::INT16: return static_cast<int16_t>(bits<uint16_t>(r, d));
+    case T::INT32: return static_cast<int32_t>(bits<uint32_t>(r, d));
+    case T::INT64: return static_cast<double>(static_cast<int64_t>(bits<uint64_t>(r, d)));
+    case T::UINT8: return bits<uint8_t>(r, d);
+    case T::UINT16: case T::ENUM: return bits<uint16_t>(r, d);
+    case T::UINT32: return bits<uint32_t>(r, d);
+    case T::UINT64: return static_cast<double>(bits<uint64_t>(r, d));
+    case T::FLOAT32: {
+      uint32_t b = bits<uint32_t>(r, d);
+      float x;
+      memcpy(&x, &b, 4);
+      return x;
+    }
+    case T::FLOAT64: {
+      uint64_t b = bits<uint64_t>(r, d);
+      double x;
+      memcpy(&x, &b, 8);
+      return x;
+    }
+    default: return NAN;
   }
 }
 
@@ -209,10 +413,11 @@ Path resolve(const char *event, const char *path) {
 }
 
 // row(t, s) for every event whose union member is p's (with "*", for every element of it): s the struct the path
-// leads to, nullptr where the path isn't there (a missing struct, an element past the end, an empty list)
-template <typename F>
-void each_row(const unsigned char *buf, size_t bytes, const Path &p, F &&row) {
-  each_event(buf, bytes, [&](cereal::Event::Reader ev) {
+// leads to, nullptr where the path isn't there (a missing struct, an element past the end, an empty list). An event
+// fast(peek) reads from its words gets no reader and no row here
+template <typename F, typename G>
+void each_row(const unsigned char *buf, size_t bytes, const Path &p, F &&row, G &&fast) {
+  each_event(buf, bytes, p.which, fast, [&](cereal::Event::Reader ev) {
     if (static_cast<uint16_t>(ev.which()) != p.which) return;
     uint64_t t = ev.getLogMonoTime();
     capnp::DynamicStruct::Reader top = capnp::toDynamic(ev);
@@ -243,7 +448,7 @@ void each_row(const unsigned char *buf, size_t bytes, const Path &p, F &&row) {
       }
     }
     row(t, &cur);
-  }, p.which);
+  });
 }
 
 }  // namespace
@@ -253,7 +458,15 @@ extern "C" {
 const char *rlog_cereal_hash() { return RLOGSCAN_CEREAL_HASH; }
 
 // bumped on every change of these functions' signatures, so reader.py refuses a stale build instead of crashing
-int rlog_abi() { return 4; }
+int rlog_abi() { return 5; }
+
+// Reads from words on (1, the default) or off (0, every event through a reader, as a reference for them); the
+// previous setting
+int rlog_fast(int on) {
+  int was = g_fast;
+  g_fast = on != 0;
+  return was;
+}
 
 // The first and last logMonoTime of the rlog's events, and how many there are (0 and both times 0 for none).
 // initData is left out: every segment of a device's route repeats it at its top, stamped when logging began
@@ -294,23 +507,31 @@ const char *rlog_span(const unsigned char *buf, size_t bytes, uint64_t *first, u
 const char *rlog_can(const unsigned char *buf, size_t bytes, int sendcan, size_t capacity, uint64_t *times,
                      uint32_t *address, uint8_t *src, uint64_t *dat, uint8_t *len, size_t *used) {
   size_t n = 0;
+  auto take = [&](uint64_t t, uint32_t a, uint8_t s, kj::ArrayPtr<const kj::byte> d) {
+    if (n >= capacity) KJ_FAIL_REQUIRE("frame buffer exhausted");
+    times[n] = t;
+    address[n] = a;
+    src[n] = s;
+    dat[n] = first8(d);
+    len[n] = d.size() < 255 ? d.size() : 255;
+    ++n;
+  };
+  auto words = [&](const Peek &p) {
+    size_t before = n;
+    bool ok = can_words(p, sendcan ? CAN.sendcan : CAN.can, [](uint32_t, uint8_t) { return true; },
+                        [&](uint32_t a, uint8_t s, kj::ArrayPtr<const kj::byte> d) { take(p.time, a, s, d); });
+    if (!ok) n = before;
+    return ok;
+  };
+  int want = sendcan ? cereal::Event::SENDCAN : cereal::Event::CAN;
   try {
-    each_event(buf, bytes, [&](cereal::Event::Reader ev) {
+    each_event(buf, bytes, want, words, [&](cereal::Event::Reader ev) {
       auto which = ev.which();
       if (which != (sendcan ? cereal::Event::SENDCAN : cereal::Event::CAN)) return;
       auto frames = sendcan ? ev.getSendcan() : ev.getCan();
       uint64_t t = ev.getLogMonoTime();
-      for (auto c : frames) {
-        if (n >= capacity) KJ_FAIL_REQUIRE("frame buffer exhausted");
-        times[n] = t;
-        address[n] = c.getAddress();
-        src[n] = c.getSrc();
-        auto d = c.getDat();
-        dat[n] = first8(d);
-        len[n] = d.size() < 255 ? d.size() : 255;
-        ++n;
-      }
-    }, sendcan ? cereal::Event::SENDCAN : cereal::Event::CAN);
+      for (auto c : frames) take(t, c.getAddress(), c.getSrc(), c.getDat());
+    });
   } catch (const kj::Exception &e) {
     *used = n;
     return fail(e.getDescription().cStr());
@@ -329,25 +550,36 @@ const char *rlog_picked(const unsigned char *buf, size_t bytes, size_t capacity,
   for (size_t i = 0; i < nwant; ++i) {
     if (want[i] < wanted.size()) wanted[want[i]] = 1;
   }
+  auto is_wanted = [&](uint32_t addr, uint8_t s) { return addr < 2048 && wanted[s * 2048u + addr]; };
+  auto take = [&](uint64_t t, uint32_t addr, uint8_t s, kj::ArrayPtr<const kj::byte> d) {
+    if (d.size() != 8) return;
+    if (n >= capacity) KJ_FAIL_REQUIRE("frame buffer exhausted");
+    times[n] = t;
+    keys[n] = s * 2048u + addr;
+    payloads[n++] = first8(d);
+  };
+  auto words = [&](const Peek &p) {
+    size_t before = n;
+    bool ok = can_words(p, CAN.can, is_wanted,
+                        [&](uint32_t a, uint8_t s, kj::ArrayPtr<const kj::byte> d) { take(p.time, a, s, d); });
+    if (!ok) {
+      n = before;
+      return false;
+    }
+    if (p.time < span[0]) span[0] = p.time;
+    if (p.time > span[1]) span[1] = p.time;
+    return true;
+  };
   try {
-    each_event(buf, bytes, [&](cereal::Event::Reader ev) {
+    each_event(buf, bytes, cereal::Event::CAN, words, [&](cereal::Event::Reader ev) {
       if (ev.which() != cereal::Event::CAN) return;
       uint64_t t = ev.getLogMonoTime();
       if (t < span[0]) span[0] = t;
       if (t > span[1]) span[1] = t;
       for (auto c : ev.getCan()) {
-        uint32_t addr = c.getAddress();
-        if (addr >= 2048) continue;
-        uint32_t key = c.getSrc() * 2048u + addr;
-        if (!wanted[key]) continue;
-        auto d = c.getDat();
-        if (d.size() != 8) continue;
-        if (n >= capacity) KJ_FAIL_REQUIRE("frame buffer exhausted");
-        times[n] = t;
-        keys[n] = key;
-        payloads[n++] = first8(d);
+        if (is_wanted(c.getAddress(), c.getSrc())) take(t, c.getAddress(), c.getSrc(), c.getDat());
       }
-    }, cereal::Event::CAN);
+    });
   } catch (const kj::Exception &e) {
     *used = n;
     return fail(e.getDescription().cStr());
@@ -373,6 +605,44 @@ const char *rlog_fields(const unsigned char *buf, size_t bytes, const char *even
     }
     size_t nspec = specs.size();
 
+    // fields of a number, bool or enum type outside a union, of the event's struct or one struct steps below it
+    // (no list elements): read from words
+    std::vector<Direct> direct_specs(nspec);
+    bool from_words = !p.member_all && p.member.getProto().isSlot();
+    std::vector<uint32_t> step_slots;
+    for (auto &st : p.steps) {
+      auto proto = st.field.getProto();
+      from_words = from_words && st.elem < 0 && proto.isSlot() &&
+                   proto.getDiscriminantValue() == capnp::schema::Field::NO_DISCRIMINANT;
+      if (from_words) step_slots.push_back(proto.getSlot().getOffset());
+    }
+    for (size_t k = 0; from_words && k < nspec; ++k) {
+      from_words = specs[k].elem == -1 && direct(specs[k].field, direct_specs[k]);
+    }
+    uint32_t member_slot = from_words ? p.member.getProto().getSlot().getOffset() : 0;
+    auto words = [&](const Peek &pk) {
+      if (!from_words) return false;
+      Ref cur;  // a null member, or one past the pointer section: every field its default, as through a reader
+      const capnp::word *at = pointer(pk.root, member_slot);
+      if (at != nullptr && !struct_at(pk.seg, at, cur)) return false;
+      bool there = true;  // a null struct down the steps: a row of NaN, as through a reader
+      for (uint32_t slot : step_slots) {
+        at = pointer(cur, slot);
+        Ref next;
+        if (at != nullptr && !struct_at(pk.seg, at, next)) return false;
+        if (next.data == nullptr) {
+          there = false;
+          break;
+        }
+        cur = next;
+      }
+      if (n >= capacity) KJ_FAIL_REQUIRE("row buffer exhausted");
+      times[n] = pk.time;
+      for (size_t k = 0; k < nspec; ++k) out[n * nspec + k] = there ? direct_value(cur, direct_specs[k]) : NAN;
+      ++n;
+      return true;
+    };
+
     each_row(buf, bytes, p, [&](uint64_t t, const capnp::DynamicStruct::Reader *s) {
       if (n >= capacity) KJ_FAIL_REQUIRE("row buffer exhausted");
       times[n] = t;
@@ -391,7 +661,7 @@ const char *rlog_fields(const unsigned char *buf, size_t bytes, const char *even
         out[n * nspec + k] = v;
       }
       ++n;
-    });
+    }, words);
   } catch (const kj::Exception &e) {
     *used = n;
     return fail(e.getDescription().cStr());
@@ -423,7 +693,7 @@ const char *rlog_text(const unsigned char *buf, size_t bytes, const char *event,
         end += v.size();
       }
       offsets[++n] = end;
-    });
+    }, no_fast);
   } catch (const kj::Exception &e) {
     *used = n;
     return fail(e.getDescription().cStr());
