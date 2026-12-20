@@ -1,0 +1,60 @@
+# Build the docs (Sphinx, Markdown pages through MyST, the API reference by autodoc) on each push and pull request,
+# warnings as errors; publish them to GitHub Pages from main. Pages must be set to deploy from GitHub Actions in the
+# repository's settings. autodoc imports rlogscan, whose reader is built against upstream openpilot first.
+name: docs
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      OPENPILOT_ROOT: ${{ github.workspace }}/openpilot
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: rlogscan
+
+      - name: openpilot master, with its opendbc
+        run: |
+          git clone --depth 1 https://github.com/commaai/openpilot.git openpilot
+          git -C openpilot submodule update --init --depth 1 opendbc_repo
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+
+      - name: build
+        working-directory: rlogscan
+        run: |
+          uv sync --group docs
+          .venv/bin/rlogscan build
+          .venv/bin/sphinx-build -W docs ../_site
+
+      - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

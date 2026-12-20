@@ -1,0 +1,68 @@
+# Working on rlogscan
+
+For *using* rlogscan, see `skills/rlogscan/SKILL.md` and the README. This file is for changing it.
+
+## Layout
+
+- `csrc/rlog_capnp.cc`: the Cap'n Proto reader, with cereal's schema compiled in, behind a ctypes C ABI.
+  - `rlog_abi()` must match `ABI` in `rlogscan/reader.py`. Bump both together when the ABI changes.
+  - `rlogscan build` (`rlogscan/build.py`) compiles it into `rlogscan/_rlog_capnp.so`, with the hashes of the cereal
+    C++ and of `csrc/` it was built from: the reader warns when either changes, and `rlogscan info` exits 1.
+- `rlogscan/reader.py`: `Log` (span, get, text, can), and `Frames`.
+- `rlogscan/decode.py`: DBC loading, cached by the sha256 of the text, and numpy decoding with opendbc's bit
+  semantics. Also the checksum and counter checks.
+- `rlogscan/dbcs.py`: which DBCs decode which bus, from carParams through the car port's own CAN parsers, or from
+  overrides.
+- `rlogscan/route.py`: `Segment` and `Route` (`msg`, `event`). `table.py`: `Table` (`where`, `runs`, `asof`).
+- `rlogscan/ccs.py`, `carsegments.py`: commaCarSegments download via huggingface_hub, `CarSegments`, `map`, `check`.
+- `rlogscan/plot.py`: the self-contained HTML timeline (panels of `Series`), used by `plot`.
+- `rlogscan/stopgo.py`: stops from carState and their chain of milestones (`describe`); a brand's rows and
+  milestones are data in `BRAND_ROWS` and `BRAND_MILESTONES`. `rlogscan/cards.py`: the stopgo page, a card per stop.
+- `rlogscan/cli.py`: the click CLI. Each command is a thin layer over the Python API.
+- `docs/`: the user docs, Markdown pages built by Sphinx (MyST, Furo) and published to GitHub Pages from main. The
+  README keeps only the essentials and links there. Outputs shown in the docs are real, from the public segment
+  `ffb6de6f9b0bfadf/0000000a--5aa760d83e/20` against upstream openpilot: rerun them when a command's output changes.
+
+## Build and test
+
+```sh
+uv run rlogscan build                             # the reader; rerun after cereal or csrc/ changes
+uv sync --group test
+RLOGSCAN_CCS=<dir> .venv/bin/python -m pytest     # downloads the CCS segments the tests use, once
+$OPENPILOT_ROOT/.venv/bin/ruff check .            # indent 2, line length 120
+```
+
+## Rules
+
+- **Tests use public commaCarSegments segments only,** never anyone's own drives. Pick fixtures from the CCS
+  index. Compare against openpilot's LogReader and opendbc's CANParser wherever a reference exists.
+- **Tests pass on upstream openpilot master,** which CI builds against. A signal only a fork's DBC has is tested
+  behind `in_dbc` (tests/conftest.py), with the missing case checked too; never make it a hard expectation.
+- **Comments stand on their own:** no references to prototypes or scratch work outside the repo. Match the
+  surrounding style: docstrings say what a function gives, in prose, and the module docstrings open with usage.
+- **No default download paths:** CCS goes only where `root=` or `RLOGSCAN_CCS` says. Nothing goes under
+  `~/.cache`.
+- **No option is silently ignored:** an option that doesn't apply to a query is a usage error. Errors the user
+  can fix are one line (`friendly` in cli.py), never a traceback.
+- **Dependencies:** runtime ones go in `[project]`, test-only ones in the `test` dependency group. `uv.lock` is
+  committed.
+- **Git flow, done by hand:**
+  - Branches are `main`, `develop` and `feature/<name>` off develop.
+  - Merge with `git merge --no-ff`, then delete the feature branch.
+  - Commits are atomic. Messages are wrapped at 72 columns and say why, not only what.
+- **License:** BSD-3-Clause-Clear.
+- **DESIGN.md** is local and git-ignored. Don't commit it.
+
+## Sandbox (nono)
+
+- Heredocs may fail: write files with an editor, and commit with `git commit -F <file>`.
+- Set `TMPDIR` and `UV_CACHE_DIR` to writable directories. Without a writable `TMPDIR`, pytest's
+  `pytest-of-<user>/` lands in the repo.
+- Compiling needs `/usr/include` readable (start the session with `--read /usr/include`).
+- capnproto before 1.2 opens `/` without an O_PATH fallback, and the sandbox denies it. So openpilot's pinned pycapnp
+  2.1 aborts on schema load: decode and test with this repo's venv (pycapnp >= 2.3). capnpc does the same, so
+  generating cereal's C++ in `rlogscan build` fails in the sandbox; build cereal with scons outside it, or let CI do
+  it. Leave openpilot's pin alone: the device's Python ships in AGNOS.
+- Process pools need `/dev/shm`, which the sandbox denies. Parallel work uses threads; the reader and zstd release
+  the GIL.
+- In a double-quoted shell command, backticks run.

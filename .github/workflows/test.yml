@@ -1,0 +1,52 @@
+# Build the reader against upstream openpilot master, then run the tests and ruff. The tests read public
+# commaCarSegments segments, downloaded once into a cached directory.
+name: test
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1"  # weekly: upstream master moves without a push here
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    env:
+      OPENPILOT_ROOT: ${{ github.workspace }}/openpilot
+      RLOGSCAN_CCS: ${{ github.workspace }}/ccs
+    defaults:
+      run:
+        working-directory: rlogscan
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: rlogscan
+
+      - name: openpilot master, with its opendbc
+        working-directory: ${{ github.workspace }}
+        run: |
+          git clone --depth 1 https://github.com/commaai/openpilot.git openpilot
+          git -C openpilot submodule update --init --depth 1 opendbc_repo
+          echo "openpilot $(git -C openpilot rev-parse --short HEAD), opendbc $(git -C openpilot/opendbc_repo rev-parse --short HEAD)"
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+
+      - name: venv and reader
+        run: |
+          uv sync --group test
+          .venv/bin/rlogscan build
+
+      - uses: actions/cache@v4
+        with:
+          path: ccs
+          key: ccs-${{ hashFiles('rlogscan/tests/**/*.py') }}
+          restore-keys: ccs-
+
+      - name: tests
+        run: .venv/bin/python -m pytest -rs
+
+      - name: ruff
+        run: uvx ruff check .

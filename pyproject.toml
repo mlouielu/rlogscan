@@ -1,0 +1,60 @@
+[project]
+name = "rlogscan"
+version = "0.1.0"
+description = "Fast, scriptable reading of openpilot rlogs at scale: CAN decoded through the car's DBCs, any message by name"
+readme = "README.md"
+license = "BSD-3-Clause-Clear"
+license-files = ["LICENSE"]
+authors = [{name = "Louie Lu", email = "git@louie.lu"}]
+requires-python = ">= 3.12"
+# opendbc and cereal come from the openpilot checkout (OPENPILOT_ROOT), not from here
+dependencies = [
+  "click >= 8.1",
+  # building the reader (rlogscan build): capnproto's capnpc, headers and libraries, as openpilot vendors them
+  "comma-deps-capnproto",
+  # CCS downloads; 0.23 is the first with local_dir downloads that keep the repo's layout and resume
+  "huggingface-hub >= 0.23",
+  "numpy >= 2.0",
+  # opendbc imports it; 2.3 is the first whose capnproto has an O_PATH fallback (2.1 aborts in sandboxes)
+  "pycapnp >= 2.3",
+  # with pycapnp, opendbc's own runtime dependencies: rlogscan runs its car ports from the checkout
+  "pycryptodome",
+  "tqdm",
+  "zstandard",
+]
+
+[project.scripts]
+rlogscan = "rlogscan.cli:main"
+
+[build-system]
+requires = ["setuptools >= 77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["rlogscan"]
+
+[tool.setuptools.package-data]
+rlogscan = ["_rlog_capnp.so"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+indent-width = 2
+line-length = 120
+
+[tool.ruff.lint]
+extend-select = ["E501"]  # the line length, which the default rules leave unchecked
+
+[dependency-groups]
+# requests: openpilot's LogReader, the tests' reference, imports it
+test = [
+  "pytest",
+  "requests",
+]
+# the docs site: Sphinx, Markdown pages through MyST, the Furo theme
+docs = [
+  "furo",
+  "myst-parser",
+  "sphinx",
+]
