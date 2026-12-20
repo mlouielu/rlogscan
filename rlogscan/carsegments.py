@@ -7,6 +7,7 @@
   chk = cx5.check("CRZ_CTRL", src=0)                          # chk.summary, chk.signals, chk.per_segment
   print(chk.markdown())
   stats(ccs.fetch("8a9dac95d24c4e8d/2025-04-15--07-27-00/2"))  # seconds, events, CAN frames, bytes of one segment
+  got, errors = cached_stats(ccs.downloaded())                 # the same by name, each log read only once
 
 map runs in threads (the reader and zstd release the GIL), 8 by default, past which it gets no faster; a segment
 whose fn raises is reported in errors, the others go on. check summarises each segment's rows of the message (as
@@ -75,6 +76,38 @@ def stats(path) -> dict:
   log = Log(path)
   t0, t1, events = log.span()
   return {"seconds": t1 - t0, "events": events, "frames": len(log.can().t), "bytes": Path(path).stat().st_size}
+
+
+def cached_stats(segments, root=None, workers=WORKERS) -> tuple[dict[str, dict], dict[str, str]]:
+  """stats of downloaded CCS segments by name, each log read once: kept in the cache under root with the file's size
+  and mtime, so a file replaced is read again. ({segment: stats}, {segment: error})"""
+  cache = ccs.load_cache("stats.json", root)
+  out, todo = {}, {}
+  for s in segments:
+    st = ccs.local_path(s, root).stat()
+    key = [st.st_size, st.st_mtime_ns]
+    if cache.get(s, {}).get("key") == key:
+      out[s] = cache[s]["stats"]
+    else:
+      todo[s] = key
+
+  def one(s):
+    try:
+      return s, stats(ccs.local_path(s, root)), None
+    except Exception as e:  # noqa: BLE001 - reported per segment, the others go on
+      return s, None, f"{type(e).__name__}: {e}"
+
+  errors = {}
+  with ThreadPoolExecutor(max_workers=workers) as pool:
+    for s, st, error in pool.map(one, todo):
+      if error is None:
+        out[s] = st
+        cache[s] = {"key": todo[s], "stats": st}
+      else:
+        errors[s] = error
+  if len(errors) < len(todo):  # something newly read
+    ccs.save_cache("stats.json", cache, root)
+  return out, errors
 
 
 def map_segments(segments: list[Segment], fn, workers=WORKERS) -> tuple[dict, dict[str, str]]:

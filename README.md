@@ -43,6 +43,8 @@ rlogscan ccs show MAZDA_CX9_2021 --size        # what it holds; seconds, events,
 rlogscan ccs show <dongle> --routes            # a platform, dongle, dongle/route or segment; a row per route
 rlogscan ccs segments <dongle/route> --missing # names, one per line (--path for local paths)
 rlogscan ccs download MAZDA_CX9_2021 --n 20 --seed 0   # those not there yet; run again to retry failures
+                                               # the index is checked once a day (--refresh: now); sizes and
+                                               # each log's stats are cached under the root
 rlogscan check   ccs:MAZDA_CX5_2022 --msg CRZ_INFO --src 0             # every segment; --n 200 --seed 0 to sample
 rlogscan check   ccs:MAZDA_CX5_2022 --msg CRZ_INFO --no-download       # only the segments already there
 rlogscan check   ccs:MAZDA_CX5_2022,MAZDA_CX9_2021 --msg CRZ_CTRL --segment <dongle/route/seg>

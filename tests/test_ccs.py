@@ -1,5 +1,7 @@
 """The CCS index and downloads."""
 import json
+import os
+import time
 
 import pytest
 
@@ -36,6 +38,45 @@ def test_select_by_platform_dongle_route_and_segment():
 def test_sizes_are_the_files_downloaded():
   path = ccs.fetch(MAZDA)
   assert ccs.sizes([MAZDA, "0123456789abcdef/00000001--0123456789/3"]) == {MAZDA: path.stat().st_size}
+
+
+def test_sizes_are_listed_in_requests_the_hub_takes_and_kept(tmp_path, monkeypatch):
+  from huggingface_hub import HfApi
+  segments = ccs.database()["MAZDA_CX5_2022"][:2 * ccs.PATHS_PER_REQUEST + 1]
+  listed = ccs.sizes(segments, root=tmp_path)
+  assert list(listed) == segments and all(b > 0 for b in listed.values())
+
+  def refused(*args, **kwargs):
+    raise AssertionError("asked Hugging Face again")
+  monkeypatch.setattr(HfApi, "get_paths_info", refused)
+  assert ccs.sizes(segments[:3], root=tmp_path) == {s: listed[s] for s in segments[:3]}
+  with pytest.raises(AssertionError, match="asked Hugging Face again"):
+    ccs.sizes(segments[:3], root=tmp_path, refresh=True)
+
+
+def test_the_index_is_asked_for_once_a_day(tmp_path, monkeypatch):
+  index = tmp_path / "database.json"
+  index.write_text(json.dumps({"MAZDA CX-5 2022": [MAZDA + "/s"]}))
+  asked = []
+
+  def hub(filename, root=None):
+    asked.append(filename)
+    return index
+  monkeypatch.setattr(ccs, "_hf_download", hub)
+  ccs.database.cache_clear()
+  try:
+    assert ccs.database(tmp_path) == {"MAZDA_CX5_2022": [MAZDA]} and asked == []  # fresh: no request
+    ccs.database.cache_clear()
+    os.utime(index, (0, 0))
+    ccs.database(tmp_path)
+    assert asked == ["database.json"] and time.time() - index.stat().st_mtime < 60  # stale: checked, and marked so
+    ccs.database.cache_clear()
+    ccs.database(tmp_path)
+    assert asked == ["database.json"]
+    ccs.database(tmp_path, refresh=True)
+    assert asked == ["database.json"] * 2
+  finally:
+    ccs.database.cache_clear()
 
 
 def test_downloaded_are_the_segments_whose_file_is_there(tmp_path):
