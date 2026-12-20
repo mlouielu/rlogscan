@@ -52,7 +52,13 @@ $OPENPILOT_ROOT/.venv/bin/ruff check .            # indent 2, line length 120
 ## Sandbox (nono)
 
 - Heredocs may fail: write files with an editor, and commit with `git commit -F <file>`.
-- Set `TMPDIR` and `UV_CACHE_DIR` to writable directories.
+- Set `TMPDIR` and `UV_CACHE_DIR` to writable directories. Without a writable `TMPDIR`, pytest's
+  `pytest-of-<user>/` lands in the repo.
+- Compiling needs `/usr/include` readable (start the session with `--read /usr/include`).
+- capnproto before 1.2 opens `/` without an O_PATH fallback, and the sandbox denies it. So openpilot's pinned pycapnp
+  2.1 aborts on schema load: decode and test with this repo's venv (pycapnp >= 2.3). capnpc does the same, so
+  `build.py --gen-cereal` fails in the sandbox; build cereal with scons outside it, or let CI do it. Leave
+  openpilot's pin alone: the device's Python ships in AGNOS.
 - Process pools need `/dev/shm`, which the sandbox denies. Parallel work uses threads; the reader and zstd release
   the GIL.
 - In a double-quoted shell command, backticks run.
