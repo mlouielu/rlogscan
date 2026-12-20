@@ -92,19 +92,56 @@ More in the [command line](docs/cli.md), [commaCarSegments](docs/ccs.md) and [Py
 
 ### LogReader and rlogscan
 
-| | LogReader | rlogscan |
-|---|---|---|
-| open | `lr = list(LogReader(path))` | `log = Log(path)` |
-| an event's field | `[(m.logMonoTime, m.carState.vEgo) for m in lr if m.which() == "carState"]` | `t, a = log.get("carState", ["vEgo"])` |
-| a nested field | `m.carControl.actuators.torque`, in the same loop | `log.get("carControl", ["torque"], path=["actuators"])` |
-| every CAN frame | `[(c.address, c.dat, c.src) for m in lr if m.which() == "can" for c in m.can]` | `t, addr, src, dat, length = log.can()` |
-| a CAN signal | `CANParser(dbc, [(msg, nan)], bus)`, `cp.update(frames)`, `cp.vl_all[msg][sig]` | `Route([path]).msg(msg, src=bus)[sig]` |
-| which DBC | you name it | the car's port picks it from carParams, or `dbc=` overrides |
-| you get | a Python object per message | numpy arrays per field, with times |
-| one CX-5 segment | event field 0.10 s, CAN signal 0.50 s | 0.014 s, 0.06 s |
+The same two reads from one rlog, an event's field and a CAN signal:
 
-Same values either way: the tests compare them. LogReader is still the tool for routes by name from comma connect,
-and for whole message objects. See [Coming from LogReader](docs/python.md#coming-from-logreader).
+<table>
+<tr><th>LogReader</th><th>rlogscan</th></tr>
+<tr>
+<td>
+
+```python
+import math
+from openpilot.tools.lib.logreader import LogReader
+from opendbc.can.parser import CANParser
+
+lr = list(LogReader("rlog.zst"))
+
+# an event's field
+v_ego = [(m.logMonoTime * 1e-9, m.carState.vEgo)
+         for m in lr if m.which() == "carState"]
+
+# a CAN signal, through the DBC you name
+frames = [(m.logMonoTime,
+           [(c.address, c.dat, c.src) for c in m.can])
+          for m in lr if m.which() == "can"]
+cp = CANParser("mazda_2017", [("ENGINE_DATA", math.nan)], 0)
+cp.update(frames)
+speed = cp.vl_all["ENGINE_DATA"]["SPEED"]
+```
+
+</td>
+<td>
+
+```python
+from rlogscan.reader import Log
+from rlogscan.route import Route
+
+# an event's field
+t, a = Log("rlog.zst").get("carState", ["vEgo"])
+
+# a CAN signal, through the DBC the car's port picks
+tab = Route(["rlog.zst"]).msg("ENGINE_DATA", src=0)
+t, speed = tab["t"], tab["SPEED"]
+```
+
+</td>
+</tr>
+</table>
+
+Same values either way; the tests compare them. rlogscan returns numpy arrays with times, and on one CX-5 segment
+takes 0.014 s for the event field (LogReader: 0.10 s) and 0.06 s for the CAN signal (LogReader with CANParser:
+0.50 s). LogReader is still the tool for routes by name from comma connect, and for whole message objects. See
+[Coming from LogReader](docs/python.md#coming-from-logreader).
 
 ## License
 
