@@ -161,16 +161,14 @@ checks that every value agrees, and times them:
 uv run bench/vs_logreader.py ccs:MAZDA_CX5_2022 --root ~/ccs
 ```
 
-```text
-100 segments of 93 routes, 135 MB of rlog.zst; `ENGINE_DATA` through mazda_2017, bus 0
+| 100 segments of 93 routes, 135 MB | LogReader | rlogscan | faster |
+|---|---|---|---|
+| an event's field, `pandaStates.voltage` | 1.96 s | 1.30 s | 2× |
+| every CAN frame | 52.05 s | 1.05 s | 50× |
+| a CAN signal, `ENGINE_DATA.SPEED` | 50.04 s | 1.19 s | 42× |
+| a CAN signal, 8 threads | 50.04 s | 0.34 s | 146× |
 
-| task | LogReader | rlogscan | faster | values agree |
-|---|---|---|---|---|
-| `pandaStates.voltage` | 1.96 s | 1.30 s | 2× | 100 of 100 segments |
-| every CAN frame | 52.05 s | 1.05 s | 50× | 100 of 100 segments |
-| `ENGINE_DATA.SPEED` | 50.04 s | 1.19 s | 42× | 100 of 100 segments |
-| `ENGINE_DATA.SPEED`, 8 threads | 50.04 s | 0.34 s | 146× | |
-```
+Values agree on all 100 segments.
 
 Each task reads each segment from its file, one after another; the last row reads them on 8 threads, which run in
 parallel because rlogscan's reader and zstd release the GIL. A commaCarSegments log is mostly CAN. A drive's full
