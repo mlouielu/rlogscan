@@ -33,6 +33,9 @@ MAX_VALUES = 64  # distinct values kept per signal; past it only "many"
 
 
 class CarSegments:
+  """a platform's commaCarSegments (or several platforms'), in root (else RLOGSCAN_CCS): all of them, n sampled
+  with seed, or the segments named. dbc overrides the DBCs, as dbcs.select takes them"""
+
   def __init__(self, platforms, root=None, n=None, seed=None, dbc=None, segments=None):
     self.platforms = [platforms] if isinstance(platforms, str) else list(platforms)
     self.root = ccs.cache_root(root)
@@ -56,9 +59,11 @@ class CarSegments:
     return len(self.segments)
 
   def download(self, workers=ccs.WORKERS) -> dict[str, str]:
+    """the segments not yet in the root, downloaded: {segment: error} for those that failed"""
     return ccs.download(self.segments, self.root, workers=workers)[1]
 
   def present(self) -> list[str]:
+    """the segments already downloaded"""
     return [s for s in self.segments if ccs.local_path(s, self.root).is_file()]
 
   def map(self, fn, workers=WORKERS) -> tuple[dict, dict[str, str]]:
@@ -66,6 +71,7 @@ class CarSegments:
     return map_segments([Segment(ccs.local_path(s, self.root), self.dbc) for s in self.present()], fn, workers)
 
   def check(self, message, src=None, dbc=None, workers=WORKERS, prepare=None) -> "Check":
+    """the message checked over every downloaded segment, as check_segments"""
     return check_segments([Segment(ccs.local_path(s, self.root), self.dbc) for s in self.present()], message, src,
                           dbc, workers, self.platform_of, prepare)
 
@@ -238,6 +244,8 @@ class Check:
     return cls(first.get("message", message), summary, signals, per_segment, dict(errors), meta)
 
   def markdown(self, max_values=8) -> str:
+    """the check as rlogscan check prints it: rates, gaps, checksum and counter rates, and a row per signal with
+    up to max_values of its values"""
     s = self.summary
 
     def pct(r):

@@ -53,6 +53,8 @@ def segment_key(name: str) -> tuple[str, int]:
 
 
 def find_segments(where) -> list[Path]:
+  """the rlogs of a target, in segment order: a list of paths as given, one rlog, a route in the CCS layout
+  (<route>/<n>/rlog.zst) or in the device's (<route>--<n>/rlog.zst). FileNotFoundError when none are there"""
   if isinstance(where, (list, tuple)):
     return [Path(p) for p in where]
   p = Path(where)
@@ -71,6 +73,8 @@ _UNREAD = object()
 
 
 class Segment:
+  """one rlog: its CAN frames, DBC selection (dbc overrides as dbcs.select) and start time, read once and kept"""
+
   def __init__(self, path, dbc=None, route=None):
     self.path = Path(path)
     self.name = segment_name(self.path)
@@ -80,6 +84,7 @@ class Segment:
     self._car = _UNREAD
 
   def log(self) -> Log:
+    """the segment's rlog, opened (and decompressed) anew"""
     return Log(self.path)
 
   def car_params(self):
@@ -102,14 +107,17 @@ class Segment:
 
   @property
   def frames(self) -> Frames:
+    """every CAN frame of the segment, as Log.can gives them"""
     return self._load()[0]
 
   @property
   def selection(self) -> Selection:
+    """which DBCs decode which bus, as dbcs.select gives it"""
     return self._load()[1]
 
   @property
   def start(self) -> float:
+    """the time of the segment's first event, in seconds of logMonoTime"""
     return self._load()[2]
 
 
@@ -132,6 +140,9 @@ def _load_source(source: Source):
 
 
 class Route:
+  """a route's segments, as find_segments finds them from where, queried as Tables: msg for a CAN message, event
+  for an openpilot event. dbc overrides the DBCs the car's port selects, as dbcs.select takes them"""
+
   def __init__(self, where, dbc=None):
     self.where = where
     self.segments = [Segment(p, dbc, self) for p in find_segments(where)]
@@ -160,6 +171,9 @@ class Route:
             **extra}
 
   def msg(self, message: str | int, src: int | None = None, dbc: str | None = None) -> Table:
+    """a CAN message's rows over the route, by name or address: t, segment, src, a column per signal, checksum_ok and
+    counter_ok where the DBC has them, and _row. Only src's frames when given; dbc names one of the selected DBCs when
+    several define the message differently. KeyError when no selected DBC defines it"""
     self.load()
     found = []  # (segment, src, source, dbc, message) for every selected DBC that defines the message
     for i, seg in enumerate(self.segments):
@@ -210,6 +224,8 @@ class Route:
     return Table(out, meta)
 
   def event(self, event: str, fields, path=(), rows_per_event=1) -> Table:
+    """an openpilot event's fields over the route: t, segment, a column per field, and _row. fields and path as
+    Log.get takes them"""
     names = [f if isinstance(f, str) else f"{f[0]}[{f[1]}]" for f in fields]
     ts, segs, vals, starts = [], [], [], []
     for i, seg in enumerate(self.segments):

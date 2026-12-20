@@ -98,8 +98,8 @@ _lock = threading.Lock()
 
 
 def value_names(name_or_path) -> dict[tuple[int, str], dict[int, str]]:
-  """the DBC's value tables (VAL_ lines), {(address, signal): {value: name}}: read from the text, as opendbc's parser
-  keeps them with the quotes that separate names of several words dropped"""
+  """the DBC's value tables (its ``VAL_`` lines), {(address, signal): {value: name}}: read from the text, as
+  opendbc's parser keeps them with the quotes that separate names of several words dropped"""
   text = dbc_text(name_or_path)[2].decode(errors="replace")
   out = {}
   for address, signal, body in re.findall(r"^VAL_\s+(\d+)\s+(\w+)\s+(.*?);", text, re.MULTILINE):
@@ -108,6 +108,7 @@ def value_names(name_or_path) -> dict[tuple[int, str], dict[int, str]]:
 
 
 def find_message(dbc, message: str | int):
+  """the DBC's message by name or address; KeyError when it has none"""
   msg = dbc.addr_to_msg.get(message) if isinstance(message, int) else dbc.name_to_msg.get(message)
   if msg is None:
     raise KeyError(f"no message {message!r} in DBC {dbc.name}")
@@ -192,6 +193,8 @@ def _checksums_ok(sigs, address, raws: dict, dat: np.ndarray, n: int) -> np.ndar
 
 
 def decode(frames: Frames, dbc, message: str | int, src: int) -> dict[str, np.ndarray]:
+  """every frame of the message on src, decoded as opendbc does: {"t", a column per signal}, and checksum_ok and
+  counter_ok where the message has a checksum or a counter"""
   msg = find_message(dbc, message)
   sel = (frames.src == src) & (frames.address == msg.address)
   dat, length = frames.dat[sel], frames.length[sel]

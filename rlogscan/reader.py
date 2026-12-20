@@ -93,6 +93,8 @@ def decompress(path) -> bytes:
 
 
 class Log:
+  """one rlog, decompressed into memory once (path, an rlog.zst or rlog), or raw bytes already decompressed"""
+
   def __init__(self, path=None, raw=None):
     self.raw = raw if raw is not None else decompress(path)
 
@@ -112,6 +114,10 @@ class Log:
     return path_s, len(self.raw) // 24 * rows_per_event
 
   def get(self, event, fields, path=(), rows_per_event=1):
+    """an event's fields: (t, a), t in seconds of logMonoTime, a float64 [rows, fields], NaN where a field isn't
+    there. A field is a name, (name, i) for element i of a list of numbers, or (name, "len"). path leads down struct
+    fields, (name, i) into a List(struct), or [ALL] for a row per element of an event that is a list.
+    rows_per_event bounds the rows an event can give"""
     path_s, capacity = self._rows(path, rows_per_event)
     fields_s = ",".join(f if isinstance(f, str) else f"{f[0]}[{f[1]}]" for f in fields)
     times = np.empty(capacity, np.uint64)
