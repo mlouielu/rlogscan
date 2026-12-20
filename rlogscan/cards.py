@@ -248,7 +248,7 @@ function buildChart(ch, state) {
         let lo = Infinity, hi = -Infinity;
         for (const v of r.v) if (v !== null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
         if (!isFinite(lo)) { lo = 0; hi = 1; }
-        lo = Math.min(lo, 0); hi = Math.max(hi, 0);
+        if (r.zero !== false) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
         if (hi - lo < 1e-9) hi = lo + 1;
         r.range = [lo, hi];
       }

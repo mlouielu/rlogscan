@@ -15,7 +15,8 @@ marked. openpilot's milestones (the planner, long control, the driver, cruise) a
 
 The card's charts are lanes grouped by actor in causal order (driver, planner, long control, openpilot on the wire,
 radar, cruise, body, car), with plain labels and the signal's name on hover, timed from the stop's standstill and
-from its go. Above the body, the hold as each sender asks it: openpilot's and the radar's bits side by side.
+from its go. Above the body, the hold as each sender asks it: openpilot's and the radar's bits side by side. Values
+no DBC signal covers (the camera's close object, the radar's nearest track) are read from raw frames by RAW.
 """
 from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple
@@ -72,12 +73,24 @@ class Frames(NamedTuple):
     return f"{self.message} frames (src {self.src})"
 
 
+class Raw(NamedTuple):
+  """a value read from raw frames where no DBC signal says it: the decoder's name in RAW, the addresses, the src"""
+  decoder: str
+  addresses: tuple
+  src: int
+
+  @property
+  def name(self):
+    return f"{self.decoder} from {', '.join(f'{a:#x}' for a in self.addresses)} (src {self.src})"
+
+
 class Row(NamedTuple):
   group: str
   label: str
-  source: Event | Can | Uds | Frames
+  source: Event | Can | Uds | Frames | Raw
   kind: str  # "state", "line" or "events"
   labels: dict | None = None
+  zero: bool = True  # a line's y range takes in 0
 
 
 LONG_STATES = {0: "off", 1: "pid", 2: "stopping", 3: "starting"}
@@ -118,6 +131,8 @@ BRAND_ROWS = {
     Row("Radar", "frames arriving", Frames("CRZ_INFO", 0), "state"),
     Row("Radar", "error status", Can("CRZ_INFO", "ERROR_STATUS", 0), "state"),
     Row("Radar", "accel it sends", Can("CRZ_INFO", "ACCEL_CMD", 0), "line"),
+    Row("Radar", "nearest track (m)", Raw("nearest_track", (0x361, 0x362, 0x363, 0x364), 0), "line"),
+    Row("Radar", "camera close object n", Raw("close_object", (0x21D,), 2), "line", zero=False),
     Row("Cruise", "cruise active (CAN)", Can("CRZ_CTRL", "CRZ_ACTIVE", 0), "state"),
     # CRZ_INFO as openpilot sends it and as the radar does, each field in a pair: a stop only one sender carries the
     # bits for stands out, right above the body's answer
@@ -216,6 +231,62 @@ def _uds(route, s: Uds) -> tuple[np.ndarray, np.ndarray]:
   return np.array(ts, float), np.array(vs, float)
 
 
+def _bytes(dat: np.ndarray, i: int) -> np.ndarray:
+  return ((dat >> np.uint64(8 * i)) & np.uint64(0xFF)).astype(np.int64)
+
+
+def _motorola(dat: np.ndarray, start: int, length: int, signed=False) -> np.ndarray:
+  """a big-endian (DBC @0) field of 8-byte payloads, as little-endian integers"""
+  out = np.zeros(len(dat), np.int64)
+  b = start
+  for _ in range(length):
+    out = (out << 1) | ((dat >> np.uint64(b)) & np.uint64(1)).astype(np.int64)
+    b = b - 1 if b % 8 else b + 15
+  return np.where(out >= 1 << (length - 1), out - (1 << length), out) if signed else out
+
+
+def _close_object(t, address, dat):
+  """the camera's close object (CAM_TSR_OBJECT, undefined in the DBC): bytes 0-2 idle at 7F 3F FF; when a car is
+  close ahead while creeping or stopped all three carry one number n (byte 1; byte 0 is 0x40 + n, byte 2 4n + 3).
+  What n measures is not settled, so it is the raw number; idle is NaN"""
+  b0 = _bytes(dat, 0)
+  return t, np.where(b0 != 0x7F, _bytes(dat, 1), np.nan).astype(float)
+
+
+def _nearest_track(t, address, dat):
+  """the distance of the radar's nearest track (RADAR_TRACK_361 to 364) within 20 deg and 40 m, at each of their
+  frames from the others' latest; NaN when none"""
+  tracks = []
+  for a in np.unique(address):
+    on = address == a
+    d = _motorola(dat[on], 7, 12) * 0.0625
+    ang = _motorola(dat[on], 11, 12, signed=True) * 0.015625
+    tracks.append((t[on], np.where((d > 0.3) & (d < 40) & (np.abs(ang) < 20), d, np.inf)))
+  if not tracks:
+    return t[:0], np.zeros(0)
+  times = np.unique(t)
+  best = np.full(len(times), np.inf)
+  for tt, d in tracks:
+    j = np.searchsorted(tt, times, side="right") - 1
+    fresh = (j >= 0) & (times - tt[np.maximum(j, 0)] < 0.2)
+    best = np.where(fresh, np.minimum(best, d[np.maximum(j, 0)]), best)
+  return times, np.where(np.isfinite(best), best, np.nan)
+
+
+RAW = {"close_object": _close_object, "nearest_track": _nearest_track}
+
+
+def _raw(route, s: Raw) -> tuple[np.ndarray, np.ndarray]:
+  ts, vs = [], []
+  for seg in route.segments:
+    f = seg.frames
+    sel = np.isin(f.address, s.addresses) & (f.src == s.src)
+    t, v = RAW[s.decoder](f.t[sel], f.address[sel], f.dat[sel])
+    ts.append(t)
+    vs.append(v)
+  return np.concatenate(ts).astype(float), np.concatenate(vs).astype(float)
+
+
 def load(route) -> Data:
   from rlogscan.decode import load_dbc, value_names
   brand = _brand(route)
@@ -233,6 +304,11 @@ def load(route) -> Data:
       continue
     if isinstance(s, Uds):
       series[s] = _uds(route, s)
+      continue
+    if isinstance(s, Raw):
+      series[s] = _raw(route, s)
+      if not np.isfinite(series[s][1]).any():  # never there, or never off idle: no row
+        del series[s]
       continue
     if not isinstance(s, (Can, Frames)):
       continue
@@ -556,7 +632,7 @@ def _chart(name: str, anchor_name: str, anchor: float, a: float, b: float, data:
       labels = r.labels or data.labels.get(r.source) or {}
       rows.append({"label": r.label, "raw": r.source.name, "kind": r.kind, "t": _numbers(t[i0:i1] - anchor),
                    "v": _numbers(v[i0:i1]), "hold": _hold(t), "labels": {str(k): n for k, n in labels.items()},
-                   "values": _values(v, labels) if r.kind == "state" else []})
+                   "values": _values(v, labels) if r.kind == "state" else [], "zero": r.zero})
     if rows:
       groups.append({"group": group, "rows": rows})
   marks = [{"n": n, "t": m.t - anchor, "label": m.what, "bad": m.bad} for n, m in enumerate(card["milestones"], 1)

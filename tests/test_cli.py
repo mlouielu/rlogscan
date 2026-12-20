@@ -200,6 +200,28 @@ def test_stopgo_of_the_radar_alone_holding_and_launching(tmp_path):
   assert carded(out)["cards"][1]["sentence"].endswith("stood 9.8 s · body held from +3.7 s · launched by stock cruise")
 
 
+def test_stopgo_reads_the_cameras_close_object_and_the_radars_nearest_track():
+  """raw frames no DBC signal covers: the close-object number from the camera's 0x21D bytes, idle as NaN, and the
+  nearest radar track within 20 deg and 40 m"""
+  from rlogscan.stopgo import Raw, load
+  r = Route([ccs.fetch(STOCK_MRCC)])
+  data = load(r)
+  raw = {k.decoder: v for k, v in data.series.items() if isinstance(k, Raw)}
+  t, n = raw["close_object"]
+  f = r.segments[0].frames
+  sel = (f.address == 0x21D) & (f.src == 2)
+  frames = [int(d).to_bytes(8, "little") for d in f.dat[sel].tolist()]
+  np.testing.assert_array_equal(t, f.t[sel])
+  assert [None if b[0] == 0x7F else b[1] for b in frames] == [None if np.isnan(x) else int(x) for x in n]
+  active = [b for b in frames if b[0] != 0x7F]
+  assert active and all(b[0] == 0x40 + b[1] and b[2] in (4 * b[1] + 3, 0xFF) for b in active)
+  on = t[~np.isnan(n)] - r.segments[0].start
+  assert (round(on[0], 2), round(on[-1], 2), sorted(set(n[~np.isnan(n)].astype(int).tolist()))) == (14.21, 16.63,
+                                                                                                    [18, 20])
+  t, d = raw["nearest_track"]
+  assert np.nanmin(d) > 0.3 and np.nanmax(d) < 40 and np.isfinite(d).mean() > 0.5
+
+
 def test_ccs_segments_come_out_in_segment_order():
   """9 before 10, not after it as by name"""
   nine, ten = (f"4c29401091968353/0000007c--1515ec048b/{n}" for n in (9, 10))
