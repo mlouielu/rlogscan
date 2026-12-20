@@ -137,6 +137,21 @@ def test_reads_from_words_equal_the_reader(segment, log):
       np.testing.assert_array_equal(a, b)
 
 
+def test_errors_from_threads_at_once_are_each_their_own(log):
+  """the error a call returns is kept per thread: calls failing together never read each other's"""
+  from concurrent.futures import ThreadPoolExecutor
+
+  def one(i):
+    try:
+      log.get("carParams", [f"noSuchField{i}"])
+    except ValueError as e:
+      return f"noSuchField{i}" in str(e)
+    return False
+
+  with ThreadPoolExecutor(8) as pool:
+    assert all(pool.map(one, range(400)))
+
+
 def far_root(raw: bytes) -> bytes:
   """every one-segment message of the rlog rewritten with its root behind a far pointer in a second segment, as a
   writer may lay it out: the same events, which reads from words must leave to the reader"""
