@@ -17,6 +17,7 @@ from rlogscan.route import Route
 ROUTE = "4abab22322be1c0a/2025-06-08--15-31-05"
 SEGMENTS = [f"{ROUTE}/{n}" for n in (11, 12, 13)]
 MAZDA = "8a9dac95d24c4e8d/2025-04-15--07-27-00/2"
+STOCK_MRCC = "ffb6de6f9b0bfadf/0000000a--5aa760d83e/20"  # Mazda's own cruise, the radar alone, through a stop and go
 
 
 @pytest.fixture(scope="module")
@@ -160,14 +161,15 @@ def carded(path) -> dict:
 
 
 def test_stopgo_loads_the_cars_can_with_value_names(route_dir, tmp_path):
-  """CCS logs carry no carState, so no stops: the page is written, the missing openpilot fields noted; the CAN rows
-  the cards read are loaded with their value names"""
+  """CCS logs carry no carState: the stops come from CAN as the car port reads it, the missing openpilot fields are
+  noted; the CAN rows the cards read are loaded with their value names"""
   from rlogscan.stopgo import Can, load
   out = tmp_path / "stopgo.html"
   result = run("stopgo", ccs.local_path(MAZDA), "--out", out)
   data = carded(out)
-  assert "0 stops" in result.stderr and data["cards"] == [] and data["summary"]["rows"] == []
-  assert "not in this log: carState.vEgo" in data["notes"]
+  assert "2 stops" in result.stderr and len(data["cards"]) == len(data["summary"]["rows"]) == 2
+  assert "not in this log: carControl.longActive" in data["notes"]
+  assert "no carState: standstill, vEgo, gasPressed, brakePressed read from CAN as the car port does" in data["notes"]
   loaded = load(Route([ccs.local_path(MAZDA)]))
   assert loaded.brand == "MAZDA"
   assert loaded.labels[Can("EPB", "HOLD_STATE", 0)] == {1: "INIT", 2: "IDLE", 3: "HOLDING", 5: "RELEASING"}
@@ -176,6 +178,26 @@ def test_stopgo_loads_the_cars_can_with_value_names(route_dir, tmp_path):
   np.testing.assert_array_equal(t, tab["t"]) and np.testing.assert_array_equal(v, tab["ACCEL_CMD"])
   assert "are for queries of one message" in run("stopgo", ccs.local_path(MAZDA), "--src", 0, "--out", out,
                                                 code=2).output
+
+
+def test_stopgo_of_the_radar_alone_holding_and_launching(tmp_path):
+  """stock cruise: the radar's own stop bits through the stop, the body latching, the radar's unlatch pulse"""
+  from rlogscan.stopgo import describe, find_stops, load
+  r = Route([ccs.fetch(STOCK_MRCC)])
+  data = load(r)
+  stops = find_stops(r, data.series)
+  assert [round(s["in_segment"], 2) for s in stops] == [17.16, 47.22]
+  stop = stops[1]
+  card = describe(stop, data)
+  at = {(m.what, m.who): round(m.t - stop["t0"], 2) for m in card["milestones"]}
+  assert at == {("stop bits on", "radar"): -3.65, ("standstill", "car"): 0.0, ("body latched (HOLDING)", "body"): 3.66,
+                ("stop bits off", "radar"): 3.69, ("unlatch pulse (10 frames)", "radar"): 8.67,
+                ("body releasing", "body"): 8.7, ("body idle", "body"): 8.84, ("moving", "car"): 9.78,
+                ("1 m/s", "car"): 11.74}
+  assert card["launched_by"] == "stock cruise" and card["flags"] == []
+  out = tmp_path / "stopgo.html"
+  run("stopgo", ccs.local_path(STOCK_MRCC), "--out", out)
+  assert carded(out)["cards"][1]["sentence"].endswith("stood 9.8 s · body held from +3.7 s · launched by stock cruise")
 
 
 def test_ccs_segments_come_out_in_segment_order():
