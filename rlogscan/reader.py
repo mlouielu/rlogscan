@@ -93,6 +93,8 @@ def decompress(path) -> bytes:
 
 
 class Log:
+  """one rlog, decompressed into memory once (path, an rlog.zst or rlog), or raw bytes already decompressed"""
+
   def __init__(self, path=None, raw=None):
     self.raw = raw if raw is not None else decompress(path)
 

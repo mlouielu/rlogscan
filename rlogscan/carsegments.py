@@ -33,6 +33,9 @@ MAX_VALUES = 64  # distinct values kept per signal; past it only "many"
 
 
 class CarSegments:
+  """a platform's commaCarSegments (or several platforms'), in root (else RLOGSCAN_CCS): all of them, n sampled
+  with seed, or the segments named. dbc overrides the DBCs, as dbcs.select takes them"""
+
   def __init__(self, platforms, root=None, n=None, seed=None, dbc=None, segments=None):
     self.platforms = [platforms] if isinstance(platforms, str) else list(platforms)
     self.root = ccs.cache_root(root)

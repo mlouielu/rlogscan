@@ -17,6 +17,8 @@ import numpy as np
 
 
 class Table:
+  """columns of equal length by name (tab["SPEED"], tab.names), and meta: where the rows came from"""
+
   def __init__(self, columns: dict[str, np.ndarray], meta: dict | None = None):
     lengths = {len(v) for v in columns.values()}
     if len(lengths) > 1:
@@ -42,7 +44,8 @@ class Table:
 
   def where(self, expr: str) -> "Table":
     """the rows where expr holds: a Python expression over the columns by name, a whole column at a time, with np
-    available. Combine conditions with & and |, each in brackets. ValueError when it isn't a condition on every row"""
+    available. Combine conditions with ``&`` and ``|``, each in brackets. ValueError when it isn't a condition on
+    every row"""
     mask = eval(expr, {"__builtins__": {}, "np": np}, dict(self.columns))  # the user's own query, not a sandbox
     mask = np.asarray(mask)
     if mask.dtype != bool or mask.shape != (len(self),):

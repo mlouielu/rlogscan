@@ -73,6 +73,8 @@ _UNREAD = object()
 
 
 class Segment:
+  """one rlog: its CAN frames, DBC selection (dbc overrides as dbcs.select) and start time, read once and kept"""
+
   def __init__(self, path, dbc=None, route=None):
     self.path = Path(path)
     self.name = segment_name(self.path)
@@ -105,14 +107,17 @@ class Segment:
 
   @property
   def frames(self) -> Frames:
+    """every CAN frame of the segment, as Log.can gives them"""
     return self._load()[0]
 
   @property
   def selection(self) -> Selection:
+    """which DBCs decode which bus, as dbcs.select gives it"""
     return self._load()[1]
 
   @property
   def start(self) -> float:
+    """the time of the segment's first event, in seconds of logMonoTime"""
     return self._load()[2]
 
 
@@ -135,6 +140,9 @@ def _load_source(source: Source):
 
 
 class Route:
+  """a route's segments, as find_segments finds them from where, queried as Tables: msg for a CAN message, event
+  for an openpilot event. dbc overrides the DBCs the car's port selects, as dbcs.select takes them"""
+
   def __init__(self, where, dbc=None):
     self.where = where
     self.segments = [Segment(p, dbc, self) for p in find_segments(where)]
