@@ -13,7 +13,7 @@ marked. openpilot's milestones (the planner, long control, the driver, cruise) a
 
 The card's charts are lanes grouped by actor in causal order (driver, planner, long control, openpilot on the wire,
 radar, cruise, body, car), with plain labels and the signal's name on hover, timed from the stop's standstill and
-from its go.
+from its go. Above the body, the hold as each sender asks it: openpilot's and the radar's bits side by side.
 """
 from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple
@@ -80,7 +80,8 @@ class Row(NamedTuple):
 
 LONG_STATES = {0: "off", 1: "pid", 2: "stopping", 3: "starting"}
 UDS_NAMES = {1: "10 01 release", 2: "10 02 silence", 3: "3E keep"}
-GROUPS = ["Driver", "Planner", "Long control", "openpilot on the wire", "Radar", "Cruise", "Body", "Car"]
+GROUPS = ["Driver", "Planner", "Long control", "openpilot on the wire", "Radar", "Cruise", "Hold asked, by sender",
+          "Body", "Car"]
 
 STANDSTILL, V_EGO = Event("carState", (), "standstill"), Event("carState", (), "vEgo")
 A_EGO = Event("carState", (), "aEgo")
@@ -111,15 +112,21 @@ BRAND_ROWS = {
     Row("Driver", "SET+ button", Can("CRZ_BTNS", "SET_P", 0), "state"),
     Row("Driver", "SET- button", Can("CRZ_BTNS", "SET_M", 0), "state"),
     Row("openpilot on the wire", "accel sent", Can("CRZ_INFO", "ACCEL_CMD", 128), "line"),
-    Row("openpilot on the wire", "stop bits", Can("CRZ_INFO", "STOPPING", 128), "state"),
-    Row("openpilot on the wire", "unlatch pulse", Can("CRZ_INFO", "RESUME_UNLATCHING", 128), "state"),
     Row("openpilot on the wire", "radar session", Uds(0x764, 128), "events", UDS_NAMES),
     Row("Radar", "frames arriving", Frames("CRZ_INFO", 0), "state"),
     Row("Radar", "error status", Can("CRZ_INFO", "ERROR_STATUS", 0), "state"),
     Row("Radar", "accel it sends", Can("CRZ_INFO", "ACCEL_CMD", 0), "line"),
     Row("Cruise", "cruise active (CAN)", Can("CRZ_CTRL", "CRZ_ACTIVE", 0), "state"),
+    # CRZ_INFO as openpilot sends it and as the radar does, each field in a pair: a stop only one sender carries the
+    # bits for stands out, right above the body's answer
+    *[Row("Hold asked, by sender", f"{label} ({who})", Can("CRZ_INFO", signal, src), "state")
+      for label, signal in [("stop bits", "STOPPING"), ("stop bits 2", "STOPPING_2"),
+                            ("unlatch pulse", "RESUME_UNLATCHING"), ("ACC active", "ACC_ACTIVE")]
+      for who, src in [("openpilot", 128), ("radar", 0)]],
     Row("Body", "hold state", Can("EPB", "HOLD_STATE", 0), "state"),
     Row("Body", "brake hold", Can("GEAR", "BRAKE_HOLD", 0), "state"),
+    Row("Body", "DSC brake active", Can("TRACTION", "BRAKE", 0), "state"),
+    Row("Body", "PCM brake request", Can("CRZ_EVENTS", "BRAKE_REQUEST", 0), "state"),
   ],
 }
 BRAND_MILESTONES = {
