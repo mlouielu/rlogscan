@@ -20,6 +20,8 @@ from typing import NamedTuple
 
 import numpy as np
 
+from rlogscan.route import segment_key
+
 LINES = "lines"
 LANES = "lanes"
 
@@ -66,7 +68,8 @@ def timeline(panels: list[Panel], segment_starts: list[float], segment_names: li
       {"name": s.name, "where": s.where, "t": _numbers(np.asarray(s.t) - t0, 4), "v": _numbers(s.v, 6),
        "hold": _hold(np.asarray(s.t)), "labels": {str(k): v for k, v in (s.labels or {}).items()}}
       for s in p.series]} for p in panels if p.series],
-    "segments": [{"t": float(s) - t0, "name": n} for s, n in zip(segment_starts, segment_names, strict=True)],
+    "segments": [{"t": float(s) - t0, "name": n, "n": k if segment_key(n)[1] < 0 else segment_key(n)[1]}
+                 for k, (s, n) in enumerate(zip(segment_starts, segment_names, strict=True))],
     "stops": [st | {"t0": st["t0"] - t0, "t1": st["t1"] - t0} for st in stops or []],
     "notes": notes or [],
   }
@@ -493,7 +496,7 @@ function drawAxis() {
 function where(x) {  // the segment at x, x within it, and the stop it is in
   let at = null;
   for (const s of segments) if (s.t <= x) at = s;
-  let text = at ? " · " + (x - at.t).toFixed(2) + " s into " + at.name : "";
+  let text = at ? " · seg " + at.n + " +" + (x - at.t).toFixed(2) + " (" + at.name + ")" : "";
   stops.forEach((st, k) => { if (x >= st.t0 && x <= st.t1) text += " · in stop " + (k + 1); });
   return text;
 }

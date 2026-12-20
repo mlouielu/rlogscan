@@ -20,8 +20,9 @@ import html as _html
 import json
 
 
-def page(title: str, summary: dict, cards: list[dict], notes: list[str]) -> str:
-  data = {"summary": summary, "cards": cards, "notes": notes}
+def page(title: str, summary: dict, cards: list[dict], notes: list[str], segments: list[dict] = ()) -> str:
+  """segments: {"n", "t"}, each segment's number and start in route time, for the readouts' absolute positions"""
+  data = {"summary": summary, "cards": cards, "notes": notes, "segments": list(segments)}
   payload = json.dumps(data, separators=(",", ":"), allow_nan=False).replace("</", "<\\/")
   return _PAGE.replace("__TITLE__", _html.escape(title)).replace("__DATA__", payload)
 
@@ -128,6 +129,13 @@ const css = name => getComputedStyle(document.documentElement).getPropertyValue(
 const fmt = v => v === null || v === undefined ? "-"
   : Number.isInteger(v) ? String(v) : v.toPrecision(4).replace(/\\.?0+$/, "");
 const signed = x => (x >= 0 ? "+" : "") + x.toFixed(2) + " s";
+const SEGMENTS = DATA.segments || [];
+function placed(ch, x) {  // a chart's time as a position to quote: seg N +s · route s, as the cards' tops give it
+  const t = ch.base + x;
+  let at = null;
+  for (const s of SEGMENTS) if (s.t <= t + 1e-9) at = s;
+  return " (" + (at ? "seg " + at.n + " +" + (t - at.t).toFixed(2) + " · " : "") + t.toFixed(2) + " s)";
+}
 function el(tag, cls, text) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -181,6 +189,7 @@ DATA.cards.forEach((card, k) => {
   });
   pos.appendChild(copy);
   box.appendChild(pos);
+  if (card.where) box.appendChild(el("div", "position", card.where));
   if (card.flags.length) {
     const flags = el("div", "flags");
     for (const f of card.flags) flags.appendChild(el("span", "flag", f));
@@ -207,7 +216,10 @@ DATA.cards.forEach((card, k) => {
   const chartsBox = el("div", "charts");
   const state = { locked: null, charts: [] };  // the card's locked time, from its standstill: shared by its charts
   states.push(state);
-  for (const ch of card.charts) chartsBox.appendChild(buildChart(ch, state));
+  for (const ch of card.charts) {
+    ch.base = (card.t0 ?? 0) + ch.offset;  // the chart's 0 in route time, for the readout's positions
+    chartsBox.appendChild(buildChart(ch, state));
+  }
   columns.append(ms, chartsBox);
   box.appendChild(columns);
   document.getElementById("cards").appendChild(box);
@@ -418,11 +430,12 @@ function draw(ch) {
     }
   }
   let text = locked !== null
-    ? (lockedHere ? "locked at " : "locked outside this chart, at ") + signed(locked)
-      + (ch.hover !== null ? " · pointer " + signed(ch.hover) + " (" + ((ch.hover - locked) >= 0 ? "+" : "")
+    ? (lockedHere ? "locked at " : "locked outside this chart, at ") + signed(locked) + placed(ch, locked)
+      + (ch.hover !== null ? " · pointer " + signed(ch.hover) + placed(ch, ch.hover) + " (" +
+         ((ch.hover - locked) >= 0 ? "+" : "")
          + ((ch.hover - locked) * 1000).toFixed(0) + " ms)" : "") + " · click the line or Esc to unlock"
     : ch.cursor === null ? "hover to read every row · click to lock the time · drag to measure · wheel to zoom"
-    : "at " + signed(ch.cursor) + " · click to lock";
+    : "at " + signed(ch.cursor) + placed(ch, ch.cursor) + " · click to lock";
   if (ch.cursor !== null) {  // a milestone line within 4 px: name it
     const near = ch.marks.filter(m => Math.abs(xOf(m.t) - xOf(ch.cursor)) <= 4);
     if (near.length) text += " · " + near.map(m => m.n + " " + m.label + " (" + signed(m.t) + ")").join(", ");
