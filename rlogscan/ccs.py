@@ -36,6 +36,7 @@ PATHS_PER_REQUEST = 500  # a file listing request of 1000 paths is refused (HTTP
 
 
 def cache_root(root=None) -> Path:
+  """where CCS segments are (or go): root, else RLOGSCAN_CCS. ValueError when neither is set"""
   r = root or os.environ.get("RLOGSCAN_CCS")
   if not r:
     raise ValueError("no CCS download path: pass root= or set RLOGSCAN_CCS")
@@ -152,6 +153,7 @@ def sizes(segments, root=None, file="rlog.zst", refresh=False) -> dict[str, int]
 
 
 def local_path(segment: str, root=None, file="rlog.zst") -> Path:
+  """where a segment's file is, or would be once downloaded"""
   dongle, route, seg = segment.split("/")
   return cache_root(root) / "segments" / dongle / route / seg / file
 

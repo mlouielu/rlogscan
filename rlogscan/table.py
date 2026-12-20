@@ -41,6 +41,8 @@ class Table:
     return f"Table({len(self)} rows: {', '.join(self.names)})"
 
   def where(self, expr: str) -> "Table":
+    """the rows where expr holds: a Python expression over the columns by name, a whole column at a time, with np
+    available. Combine conditions with & and |, each in brackets. ValueError when it isn't a condition on every row"""
     mask = eval(expr, {"__builtins__": {}, "np": np}, dict(self.columns))  # the user's own query, not a sandbox
     mask = np.asarray(mask)
     if mask.dtype != bool or mask.shape != (len(self),):
@@ -48,6 +50,8 @@ class Table:
     return Table({k: v[mask] for k, v in self.columns.items()}, self.meta)
 
   def runs(self) -> "Table":
+    """the stretches of consecutive rows (by _row, within a segment and src), one row each: segment, src, start,
+    end, duration, rows, and start_in_segment where the segments' start times are known"""
     missing = [k for k in ("t", "segment", "_row") if k not in self]
     if missing:
       raise ValueError(f"runs() needs the columns {missing}: a table from a Route or Segment has them")
