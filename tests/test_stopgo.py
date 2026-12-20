@@ -115,3 +115,15 @@ def test_the_driver_launching_without_a_pulse_is_marked():
   assert card["launched_by"] == "the driver's gas" and "gas pressed" in bad and "no unlatch pulse sent" in bad
   assert {"no unlatch pulse", "driver's gas needed"} <= set(card["flags"])
   assert "launched by the driver's gas 2.00 s after the go" in sentence(1, stop, card, data)
+
+
+def test_a_charts_state_rows_carry_the_routes_values_for_their_colours():
+  stop, data = mazda_stop()
+  card = describe(stop, data)
+  chart = stopgo._chart("Stop", "standstill", stop["t0"], *stopgo.STOP_WINDOW, data, card, stop["t0"])
+  rows = {r["raw"]: r for g in chart["groups"] for r in g["rows"]}
+  hold = rows[stopgo.BRAND_MILESTONES["MAZDA"]["hold"].name]
+  assert hold["values"] == [2, 3, 5]  # the whole route's, so the same colour on every card; 0 is left uncoloured
+  assert rows[stopgo.STANDSTILL.name]["values"] == [1]
+  assert rows[stopgo.V_EGO.name]["values"] == []  # a line
+  assert stopgo._values(np.arange(10.0)) == []  # more values than colours

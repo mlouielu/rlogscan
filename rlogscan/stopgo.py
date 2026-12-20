@@ -497,6 +497,14 @@ def _hold(t: np.ndarray) -> float | None:
   return 5 * float(t[-1] - t[0]) / (len(t) - 1)
 
 
+def _values(v: np.ndarray) -> list:
+  """a state's values other than 0 over the whole route, in order: each its own colour, the same on every card;
+  none past the 8 colours there are"""
+  v = np.asarray(v, np.float64)
+  values = np.unique(v[~np.isnan(v) & (v != 0)])
+  return _numbers(values) if len(values) <= 8 else []
+
+
 def _chart(name: str, anchor_name: str, anchor: float, a: float, b: float, data: Data, card: dict, t0: float) -> dict:
   """a chart of the rows from anchor + a to anchor + b, times from the anchor, the milestones in it marked; offset
   is the anchor's time from the stop's standstill t0"""
@@ -511,7 +519,8 @@ def _chart(name: str, anchor_name: str, anchor: float, a: float, b: float, data:
       i1 = int(np.searchsorted(t, anchor + b, side="right"))
       labels = r.labels or data.labels.get(r.source) or {}
       rows.append({"label": r.label, "raw": r.source.name, "kind": r.kind, "t": _numbers(t[i0:i1] - anchor),
-                   "v": _numbers(v[i0:i1]), "hold": _hold(t), "labels": {str(k): n for k, n in labels.items()}})
+                   "v": _numbers(v[i0:i1]), "hold": _hold(t), "labels": {str(k): n for k, n in labels.items()},
+                   "values": _values(v) if r.kind == "state" else []})
     if rows:
       groups.append({"group": group, "rows": rows})
   marks = [{"n": n, "t": m.t - anchor, "label": m.what, "bad": m.bad} for n, m in enumerate(card["milestones"], 1)
