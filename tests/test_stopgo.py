@@ -127,3 +127,5 @@ def test_a_charts_state_rows_carry_the_routes_values_for_their_colours():
   assert rows[stopgo.STANDSTILL.name]["values"] == [1]
   assert rows[stopgo.V_EGO.name]["values"] == []  # a line
   assert stopgo._values(np.arange(10.0)) == []  # more values than colours
+  names = {1: "INIT", 2: "IDLE", 3: "HOLDING", 5: "RELEASING"}
+  assert stopgo._values(np.array([2.0, 3.0]), names) == [1, 2, 3, 5]  # a value table's: the same on every page
