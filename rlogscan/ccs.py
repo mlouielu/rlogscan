@@ -26,6 +26,7 @@ from rlogscan import env
 
 REPO = os.environ.get("RLOGSCAN_CCS_REPO", "commaai/commaCarSegments")
 WORKERS = 8  # more parallel downloads get rate-limited (HTTP 429)
+PATHS_PER_REQUEST = 500  # a file listing request of 1000 paths is refused (HTTP 413)
 
 
 def cache_root(root=None) -> Path:
@@ -98,8 +99,8 @@ def sizes(segments, root=None, file="rlog.zst") -> dict[str, int]:
   _hf_home(root)
   from huggingface_hub import HfApi
   api, segments, out = HfApi(), list(segments), {}
-  for i in range(0, len(segments), 1000):  # paths per request
-    paths = [f"segments/{s}/{file}" for s in segments[i:i + 1000]]
+  for i in range(0, len(segments), PATHS_PER_REQUEST):
+    paths = [f"segments/{s}/{file}" for s in segments[i:i + PATHS_PER_REQUEST]]
     for info in api.get_paths_info(REPO, paths, repo_type="dataset"):
       out[info.path.removeprefix("segments/").removesuffix(f"/{file}")] = info.size
   return out
