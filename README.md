@@ -9,12 +9,15 @@ from the command line or Python.
 ## Quick start
 
 ```sh
-export OPENPILOT_ROOT=~/openpilot RLOGSCAN_CCS=~/ccs   # an openpilot checkout; where commaCarSegments downloads go
+# an openpilot checkout, and where commaCarSegments downloads go
+export OPENPILOT_ROOT=~/openpilot RLOGSCAN_CCS=~/ccs
 uv sync && uv pip install --python .venv comma-deps-capnproto
 .venv/bin/python build.py --gen-cereal && source .venv/bin/activate
 
-rlogscan ccs download MAZDA_CX5_2022 --n 1 --seed 0                       # one public CX-5 segment
-rlogscan check ccs:MAZDA_CX5_2022 --msg CRZ_CTRL --src 0 --no-download    # rate, gaps, each signal's values
+# one public CX-5 segment
+rlogscan ccs download MAZDA_CX5_2022 --n 1 --seed 0
+# its rate, gaps and each signal's values
+rlogscan check ccs:MAZDA_CX5_2022 --msg CRZ_CTRL --src 0 --no-download
 ```
 
 ## Prerequisites
@@ -26,10 +29,14 @@ rlogscan check ccs:MAZDA_CX5_2022 --msg CRZ_CTRL --src 0 --no-download    # rate
 ## Build and install
 
 ```sh
-uv sync                                                  # the venv, with the rlogscan command in .venv/bin
-uv pip install --python .venv comma-deps-capnproto       # capnproto: its capnpc, headers and libraries
-.venv/bin/python build.py --gen-cereal                   # cereal's C++ into the checkout, then the reader
-.venv/bin/rlogscan info                                  # the checkout and the build it found
+# the venv, with the rlogscan command in .venv/bin
+uv sync
+# capnproto: its capnpc, headers and libraries
+uv pip install --python .venv comma-deps-capnproto
+# cereal's C++ into the checkout, then the reader
+.venv/bin/python build.py --gen-cereal
+# the checkout and the build it found
+.venv/bin/rlogscan info
 ```
 
 In an openpilot you already build with scons, `$OPENPILOT_ROOT/.venv/bin/python build.py` uses its generated C++
@@ -69,7 +76,8 @@ rate src 0: 50.0 Hz, longest gap 0.031 s (`b36f9b30a01c8521/0000054e--883510d70d
 **Find every stretch where something held:** each stop of a drive, from where `SPEED == 0` held row after row.
 
 ```sh
-rlogscan ccs download ffb6de6f9b0bfadf/0000000a--5aa760d83e/20     # a public CX-5 segment with two stops
+# a public CX-5 segment with two stops
+rlogscan ccs download ffb6de6f9b0bfadf/0000000a--5aa760d83e/20
 rlogscan runs $RLOGSCAN_CCS/segments/ffb6de6f9b0bfadf/0000000a--5aa760d83e/20/rlog.zst \
   --msg ENGINE_DATA --src 0 --where "SPEED == 0"
 ```
