@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 from rlogscan import ccs
-from rlogscan.carsegments import MAX_VALUES, CarSegments, Check
+from rlogscan.carsegments import MAX_VALUES, CarSegments, Check, stats
 from rlogscan.route import Route
 
 PLATFORM = "TOYOTA_RAV4_TSS2"
@@ -29,6 +29,16 @@ def test_sampling():
     CarSegments("NOT_A_PLATFORM")
   with pytest.raises(ValueError, match="not TOYOTA_RAV4_TSS2 segments"):
     CarSegments(PLATFORM, segments=[MAZDA])
+
+
+def test_stats_agree_with_logreader(segment):
+  """events and their span without initData, and CAN frames, as LogReader reads the segment"""
+  events = [m for m in segment.msgs if m.which() != "initData"]
+  t = [m.logMonoTime for m in events]
+  st = stats(segment.path)
+  assert st["events"] == len(events) and st["seconds"] == pytest.approx((max(t) - min(t)) / 1e9)
+  assert st["frames"] == sum(len(m.can) for m in events if m.which() == "can")
+  assert st["bytes"] == segment.path.stat().st_size
 
 
 def test_the_download_path_is_required(monkeypatch):

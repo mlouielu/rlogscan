@@ -9,6 +9,10 @@
   rlogscan compare TARGET --msg 0x361 --dbc mazda_2017 --dbc mazda_radar
   rlogscan plot    TARGET --msg CRZ_CTRL@0:CRZ_ACTIVE --msg ENGINE_DATA:SPEED --event carState:vEgo --out t.html
   rlogscan stopgo  ROUTE --out stops.html        a card per stop: who held, who asked to go, each link timed
+  rlogscan ccs list [cx5]                         the CCS platforms: segments, routes, dongles, downloaded
+  rlogscan ccs show MAZDA_CX9_2021 [--routes] [--size]   what a platform, dongle, route or segment holds
+  rlogscan ccs segments 8a9dac95d24c4e8d [--present | --missing] [--path]   names, one per line
+  rlogscan ccs download MAZDA_CX9_2021 [--n 20 --seed 0]   fetch those not there yet
 
 TARGET is a route (<dir>/<route> for <route>--<n>/rlog.zst, a CCS route directory, or one rlog) or
 ccs:PLATFORM[,PLATFORM], downloaded into --root (or RLOGSCAN_CCS), all of it, --n of it (--seed to sample), or the
@@ -459,6 +463,180 @@ def _one_route(t, overrides):
   if len({s.rsplit("/", 1)[0] for s in present}) != 1:
     raise click.UsageError("plot one route: give --segment of a single dongle/route")
   return Route([ccs.local_path(s, t.root) for s in sorted(present, key=segment_key)], overrides)
+
+
+# ***** ccs *****
+
+@main.group("ccs")
+def ccs_group():
+  """the commaCarSegments index and downloads: platforms, what they hold, fetching them"""
+
+
+def root_option(f):
+  return click.option("--root", help="where CCS segments are (or go): else RLOGSCAN_CCS")(f)
+
+
+def _size(b: float) -> str:
+  return f"{b / 1e9:.2f} GB" if b >= 1e9 else f"{b / 1e6:.1f} MB"
+
+
+def _route(segment: str) -> str:
+  return segment.rsplit("/", 1)[0]
+
+
+def _pick(names, root, n, seed) -> dict[str, str]:
+  """{segment: platform} of the names (as ccs.select), in segment order, then the first --n or a --seed sample"""
+  import random
+
+  from rlogscan import ccs
+  from rlogscan.route import segment_key
+  if seed is not None and n is None:
+    raise click.UsageError("--seed samples --n segments: give --n")
+  picked = ccs.select(names, root)
+  segments = sorted(picked, key=segment_key)
+  if n is not None:
+    segments = segments[:n] if seed is None else sorted(random.Random(seed).sample(segments, min(n, len(segments))),
+                                                         key=segment_key)
+  return {s: picked[s] for s in segments}
+
+
+def _match(pattern: str, platform: str) -> bool:
+  """a pattern matches a platform's name ignoring case and punctuation: cx5 and CX-5 both match MAZDA_CX5_2022"""
+  def norm(s):
+    return "".join(c for c in s.upper() if c.isalnum())
+  return norm(pattern) in norm(platform)
+
+
+@ccs_group.command("list")
+@click.argument("pattern", required=False)
+@root_option
+@friendly
+def ccs_list(pattern, root):
+  """the platforms (PATTERN: those whose name has it, e.g. cx5), each with its segments, routes and dongles in the
+  index and the segments downloaded under --root (Markdown)"""
+  from rlogscan import ccs
+  db, here = ccs.database(root), ccs.downloaded(root)
+  platforms = sorted(p for p in db if pattern is None or _match(pattern, p))
+  if not platforms:
+    raise click.ClickException(f"no platform of the CCS index matches {pattern!r}")
+  lines = ["| platform | segments | routes | dongles | downloaded |", "|---|---|---|---|---|"]
+  for p in platforms:
+    segments = db[p]
+    lines.append(f"| {p} | {len(segments)} | {len({_route(s) for s in segments})} | "
+                 f"{len({s.split('/')[0] for s in segments})} | {len(here.intersection(segments))} |")
+  click.echo("\n".join(lines))
+
+
+@ccs_group.command("show")
+@click.argument("names", nargs=-1, required=True)
+@root_option
+@click.option("--routes", is_flag=True, help="a row per route")
+@click.option("--size", is_flag=True, help="the download size too, from the dataset's file listing")
+@friendly
+def ccs_show(names, root, routes, size):
+  """what NAMEs (platforms, dongles, dongle/routes or segments) hold (Markdown): segments, routes and dongles in
+  the index; of those downloaded, the bytes on disk, seconds, events and CAN frames, read from the logs. A segment
+  that fails to read is reported on stderr"""
+  from concurrent.futures import ThreadPoolExecutor
+
+  from rlogscan import ccs
+  from rlogscan.carsegments import WORKERS, stats
+  picked = _pick(names, root, None, None)
+  here = sorted(ccs.downloaded(root).intersection(picked))
+
+  def one(s):
+    try:
+      return s, stats(ccs.local_path(s, root)), None
+    except Exception as e:  # noqa: BLE001 - reported per segment, the others go on
+      return s, None, f"{type(e).__name__}: {e}"
+
+  read = {}
+  with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+    for s, st, error in pool.map(one, here):
+      if error is None:
+        read[s] = st
+      else:
+        click.echo(f"{s}: {error}", err=True)
+  remote = ccs.sizes(picked, root) if size else {}
+
+  def totals(segments) -> dict:
+    got = [read[s] for s in segments if s in read]
+    return {k: sum(g[k] for g in got) for k in ("seconds", "events", "frames", "bytes")} | {"read": len(got)}
+
+  platforms = sorted(set(picked.values()))
+  all_routes = sorted({_route(s) for s in picked})
+  t = totals(picked)
+  lines = [(f"**{', '.join(names)}** ({', '.join(platforms)}): {len(picked)} segments, {len(all_routes)} routes, "
+            f"{len({s.split('/')[0] for s in picked})} dongles"), "",
+           (f"downloaded: {len(here)} segments, {_size(t['bytes'])}; {t['seconds']:.1f} s, {t['events']} events, "
+            f"{t['frames']} CAN frames")]
+  if size:
+    missing = sum(b for s, b in remote.items() if s not in here)
+    lines += ["", f"download size: {_size(sum(remote.values()))}, {_size(missing)} of it not yet here"
+              + (f"; {len(picked) - len(remote)} segments not in the dataset" if len(remote) < len(picked) else "")]
+  if routes:
+    lines += ["", "| route | platform | segments | downloaded | seconds | events | CAN frames |"
+              + (" download size |" if size else ""), "|---|---|---|---|---|---|---|" + ("---|" if size else "")]
+    for r in all_routes:
+      segments = [s for s in picked if _route(s) == r]
+      rt = totals(segments)
+      cells = [r, picked[segments[0]], str(len(segments)), str(sum(s in read for s in segments)),
+               f"{rt['seconds']:.1f}" if rt["read"] else "-", str(rt["events"]) if rt["read"] else "-",
+               str(rt["frames"]) if rt["read"] else "-"]
+      if size:
+        cells.append(_size(sum(remote.get(s, 0) for s in segments)))
+      lines.append("| " + " | ".join(cells) + " |")
+  click.echo("\n".join(lines))
+
+
+def _pick_options(f):
+  for option in reversed([
+    click.argument("names", nargs=-1, required=True),
+    root_option,
+    click.option("--n", type=int, help="only this many segments (the first, or a sample with --seed)"),
+    click.option("--seed", type=int, help="sample --n segments with this seed"),
+  ]):
+    f = option(f)
+  return f
+
+
+@ccs_group.command("segments")
+@_pick_options
+@click.option("--present", is_flag=True, help="only those downloaded")
+@click.option("--missing", is_flag=True, help="only those not downloaded")
+@click.option("--path", "paths", is_flag=True, help="their local paths (where they are, or would go)")
+@friendly
+def ccs_segments(names, root, n, seed, present, missing, paths):
+  """the segments of NAMEs (platforms, dongles, dongle/routes or segments), one per line in segment order, for
+  --segment or other tools; --n and --seed pick before --present or --missing filter"""
+  from rlogscan import ccs
+  if present and missing:
+    raise click.UsageError("--present or --missing, not both")
+  picked = _pick(names, root, n, seed)
+  if present or missing:
+    here = ccs.downloaded(root)
+    picked = {s: p for s, p in picked.items() if (s in here) == present}
+  for s in picked:
+    click.echo(ccs.local_path(s, root) if paths else s)
+
+
+@ccs_group.command("download")
+@_pick_options
+@friendly
+def ccs_download(names, root, n, seed):
+  """download the segments of NAMEs (platforms, dongles, dongle/routes or segments) into --root, those not there
+  yet; a failure is reported on stderr, the others go on, and running again retries it"""
+  from rlogscan import ccs
+  picked = _pick(names, root, n, seed)
+  here = ccs.downloaded(root)
+  todo = [s for s in picked if s not in here]
+  click.echo(f"downloading {len(todo)} of {len(picked)} segments into {ccs.cache_root(root)}", err=True)
+  failed = ccs.download(todo, root)[1]
+  for s, error in sorted(failed.items()):
+    click.echo(f"{s}: {error}", err=True)
+  if failed:
+    raise click.ClickException(f"{len(failed)} of {len(todo)} downloads failed: run again to retry them")
+  click.echo(f"{len(todo)} downloaded, {len(picked) - len(todo)} were already there", err=True)
 
 
 def describe_src(src: int) -> str:
