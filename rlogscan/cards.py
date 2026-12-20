@@ -5,9 +5,10 @@
 summary is {"columns": [...], "rows": [{"cells": [...], "bad": [...]}]}, a row per card. A card is
 {"sentence", "position", "flags", "milestones": [{"t", "dt", "what", "who", "bad"}], "charts": [...]}, and a chart
 {"name", "anchor", "offset", "a", "b", "marks": [{"n", "t", "label", "bad"}], "groups": [{"group", "rows":
-[{"label", "raw", "kind", "t", "v", "hold", "labels"}]}]}, its times in seconds from its anchor. Rows are "state"
-lanes (filled where not 0, named by their value table), "line" rows (their own y range) or "events" (a dot per
-frame, named).
+[{"label", "raw", "kind", "t", "v", "hold", "labels", "values"}]}]}, its times in seconds from its anchor. Rows are
+"state" lanes (filled where not 0, each of the route's values its own colour, in a legend under the chart, named by
+their value table), "line" rows (their own y range) or "events" (a dot per frame, named). Changes too close to
+draw apart are a striped span with their count.
 
 On a chart the cursor reads every row (the last frame at or before it, its time beside the value); a click locks
 that time for the card's charts (offset is each chart's anchor from the standstill), so it stays while scrolling,
@@ -37,6 +38,8 @@ _PAGE = """<!doctype html>
   --page: #f9f9f7; --surface: #fcfcfb; --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781; --grid: #e1e0d9;
   --axis: #c3c2b7; --border: rgba(11,11,11,0.10); --bad: #d03b3b; --mark: #52514e; --fill: #2a78d6;
   --line: #2a78d6; --measure: #eb6834; --band: #f0efea; --divider: #c3c2b7;
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --s5: #e87ba4; --s6: #008300; --s7: #6250d6;
+  --s8: #e34948;
 }
 @media (prefers-color-scheme: dark) {
   :root:where(:not([data-theme="light"])) {
@@ -44,6 +47,8 @@ _PAGE = """<!doctype html>
     --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781; --grid: #2c2c2a;
     --axis: #383835; --border: rgba(255,255,255,0.10); --mark: #c3c2b7; --fill: #3987e5; --line: #3987e5;
     --measure: #d95926; --band: #232321; --divider: #45443f;
+    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --s7: #9085e9;
+    --s8: #e66767;
   }
 }
 :root[data-theme="dark"] {
@@ -51,6 +56,8 @@ _PAGE = """<!doctype html>
   --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781; --grid: #2c2c2a;
   --axis: #383835; --border: rgba(255,255,255,0.10); --mark: #c3c2b7; --fill: #3987e5; --line: #3987e5;
   --measure: #d95926; --band: #232321; --divider: #45443f;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --s7: #9085e9;
+  --s8: #e66767;
 }
 * { box-sizing: border-box; }
 body { margin: 0; padding: 16px; background: var(--page); color: var(--ink);
@@ -96,6 +103,11 @@ tr.badrow td.what { color: var(--bad); font-weight: 600; }
 .labels .value { margin-left: auto; font-weight: 600; font-variant-numeric: tabular-nums; }
 .labels .at { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; min-width: 6.5ch;
               text-align: right; }
+.labels .swatch { width: 10px; height: 10px; border-radius: 2px; align-self: center; flex: none; }
+.legend { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 4px 0 0 270px; font-size: 11px; color: var(--ink-2); }
+.legend span { white-space: nowrap; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 3px 0 6px;
+            vertical-align: -1px; }
 canvas { flex: 1; min-width: 0; display: block; cursor: crosshair; }
 </style>
 </head>
@@ -104,7 +116,9 @@ canvas { flex: 1; min-width: 0; display: block; cursor: crosshair; }
 <div class="hint">A card per stop: its sentence, the milestones (time from standstill), and the stop and the launch
 charted from their moment. On a chart, hover reads every row (the frame read, and its time); click locks that time
 on the card's charts (click the line again or Esc to unlock); drag measures between two points; wheel zooms,
-shift + wheel pans, double click resets. j / k: next / previous stop. Red: late, missing, or wrong.</div>
+shift + wheel pans, double click resets. A striped, framed span with a count (×17): a state flickering faster
+than the chart can draw; hover it for its values, or zoom in. j / k: next / previous stop. Red: late, missing, or
+wrong.</div>
 <div class="box summary" id="summary"></div>
 <div id="cards"></div>
 <div id="notes"></div>
@@ -126,6 +140,10 @@ function lastAtOrBefore(t, x) {
   return a - 1;
 }
 const named = (row, v) => v === null || v === undefined ? "-" : (row.labels[String(v)] ?? fmt(v));
+const tint = slot => {  // a state value's fill, hatched from the 4th, as on the canvas
+  const c = "color-mix(in srgb, var(--s" + slot + ") 55%, var(--surface))";
+  return slot > 3 ? "repeating-linear-gradient(-45deg, var(--s" + slot + ") 0 1.5px, " + c + " 1.5px 5px)" : c;
+};
 function frameAt(row, x) {
   const i = lastAtOrBefore(row.t, x);
   return i < 0 || x - row.t[i] > row.hold ? -1 : i;
@@ -220,8 +238,10 @@ function buildChart(ch, state) {
       const h = ROW_H[r.kind];
       const line = el("div"); line.style.height = h + "px"; line.style.lineHeight = h + "px";
       line.title = r.raw;
-      r.valueEl = el("span", "value", ""); r.atEl = el("span", "at", "");
-      line.append(el("span", null, r.label), r.valueEl, r.atEl);
+      r.valueEl = el("span", "value", ""); r.atEl = el("span", "at", ""); r.swatchEl = el("span", "swatch");
+      line.append(el("span", null, r.label), r.valueEl, r.swatchEl, r.atEl);
+      r.slot = {};  // a state's value to its colour, by its place among the route's values
+      r.values.forEach((val, k) => { r.slot[String(val)] = k + 1; });
       block.appendChild(line);
       r.y = y; r.h = h;
       if (r.kind === "line") {
@@ -240,6 +260,17 @@ function buildChart(ch, state) {
   ch.canvas = el("canvas"); ch.canvas.style.height = ch.height + "px";
   plot.append(labels, ch.canvas);
   wrap.appendChild(plot);
+  const legend = el("div", "legend");  // the colours of every state with more than one
+  for (const g of ch.groups) for (const r of g.rows) {
+    if (r.values.length < 2) continue;
+    const item = el("span", null, r.label + ":");
+    for (const val of r.values) {
+      const sw = el("i"); sw.style.background = tint(r.slot[String(val)]);
+      item.append(sw, document.createTextNode(named(r, val)));
+    }
+    legend.appendChild(item);
+  }
+  if (legend.childElementCount) wrap.appendChild(legend);
   ch.hover = null; ch.drag = null; ch.down = null; ch.state = state;
   state.charts.push(ch);
   const timeAt = e => {
@@ -377,6 +408,8 @@ function draw(ch) {
     const i = ch.cursor === null ? -1 : frameAt(r, ch.cursor);
     r.valueEl.textContent = ch.cursor === null ? "" : i < 0 ? "-" : named(r, r.v[i]);
     r.atEl.textContent = i < 0 ? "" : signed(r.t[i]);
+    const slot = i < 0 ? undefined : r.slot[String(r.v[i])];
+    r.swatchEl.style.background = slot ? tint(slot) : "transparent";
     if (i >= 0 && r.v[i] !== null && r.kind !== "events") {
       const x = xOf(r.t[i]);
       const y = r.kind === "line" ? lineY(r, r.v[i]) : r.y + r.h / 2;
@@ -393,6 +426,13 @@ function draw(ch) {
   if (ch.cursor !== null) {  // a milestone line within 4 px: name it
     const near = ch.marks.filter(m => Math.abs(xOf(m.t) - xOf(ch.cursor)) <= 4);
     if (near.length) text += " · " + near.map(m => m.n + " " + m.label + " (" + signed(m.t) + ")").join(", ");
+    const x = xOf(ch.cursor);  // a flicker span under the cursor: what it went through
+    for (const grp of ch.groups) for (const r of grp.rows) for (const f of r.flickers || []) {
+      if (x < f.p - 3 || x > f.q + 3) continue;
+      text += " · " + r.label + " flickers: " + f.n + " changes in " + ((f.b - f.a) * 1000).toFixed(0) + " ms (" +
+        signed(f.a) + " to " + signed(f.b) + "), " + f.vals.map(val => named(r, val)).join(" / ") +
+        " · zoom in to see each";
+    }
   }
   if (span) text += " · measured " + (Math.abs(span[1] - span[0]) * 1000).toFixed(0) + " ms (" +
     signed(Math.min(...span)) + " to " + signed(Math.max(...span)) + ")";
@@ -435,14 +475,18 @@ function drawRow(g, r, w, xOf) {
       const xa = xOf(a), xb = xOf(b);
       if (xb < 0 || xa > w) continue;
       if (val !== 0 || hasNames) {
-        g.fillStyle = css("--fill"); g.globalAlpha = val === 0 ? 0.08 : 0.35;
+        const slot = r.slot[String(val)];
+        g.fillStyle = val === 0 ? css("--muted") : slot ? css("--s" + slot) : css("--fill");
+        g.globalAlpha = val === 0 ? 0.12 : slot ? 0.55 : 0.35;
         g.fillRect(xa, r.y + 3, Math.max(1, xb - xa), r.h - 7); g.globalAlpha = 1;
+        if (slot > 3) hatch(g, xa, r.y + 3, Math.max(1, xb - xa), r.h - 7, css("--s" + slot));
       }
       const text = named(r, val);
       if ((hasNames || (val !== 0 && val !== 1)) && xb - xa > g.measureText(text).width + 6) {
         g.fillStyle = css("--ink"); g.fillText(text, Math.max(xa, 0) + 3, r.y + r.h / 2 - 1);
       }
     }
+    flickers(g, r, w, xOf);
     frameMarks(g, r, w, xOf);
     return;
   }
@@ -458,6 +502,50 @@ function drawRow(g, r, w, xOf) {
   frameMarks(g, r, w, xOf);
   g.fillStyle = css("--muted"); g.textBaseline = "top";
   g.fillText(fmt(r.range[1]), 2, r.y + 1);
+}
+
+// changes closer than 4 px at this zoom can't be drawn apart: each such run of changes is one span, striped in the
+// values it went through, at least 8 px wide and framed, its count beside it; zoomed in, it comes apart into its runs
+function flickers(g, r, w, xOf) {
+  const t = r.t, v = r.v, out = [];
+  let c = null;
+  for (let i = 1; i < t.length; i++) {
+    if (v[i] === null || v[i - 1] === null || v[i] === v[i - 1]) continue;
+    const x = xOf(t[i]);
+    if (c && x - c.x1 < 4) { c.x1 = x; c.b = t[i]; c.n++; if (!c.vals.includes(v[i])) c.vals.push(v[i]); continue; }
+    if (c && c.n > 1) out.push(c);
+    c = { a: t[i], b: t[i], x0: x, x1: x, n: 1, vals: [v[i - 1], v[i]] };
+  }
+  if (c && c.n > 1) out.push(c);
+  r.flickers = out;
+  const top = r.y + 2, h = r.h - 5;
+  for (const f of out) {
+    const mid = (f.x0 + f.x1) / 2, half = Math.max(4, (f.x1 - f.x0) / 2);
+    f.p = mid - half; f.q = mid + half;
+    if (f.q < 0 || f.p > w) continue;
+    for (let x = f.p, k = 0; x < f.q; x += 2, k++) {  // 2 px stripes, the values in turn
+      const val = f.vals[k % f.vals.length], slot = r.slot[String(val)];
+      g.fillStyle = val === 0 ? css("--muted") : slot ? css("--s" + slot) : css("--fill");
+      g.fillRect(x, top, Math.min(2, f.q - x), h);
+    }
+    g.strokeStyle = css("--ink"); g.lineWidth = 1;
+    g.strokeRect(Math.round(f.p) - 0.5, top - 0.5, Math.round(f.q - f.p) + 1, h + 1);
+    g.font = "600 11px system-ui, sans-serif";  // the count, and the values when there is room
+    let label = "×" + f.n + " " + f.vals.map(val => named(r, val)).join(f.vals.length === 2 ? " ⇄ " : " / ");
+    if (f.q + g.measureText(label).width + 6 > w && f.p - g.measureText(label).width - 6 < 0) label = "×" + f.n;
+    const tw = g.measureText(label).width, lx = f.q + tw + 6 <= w ? f.q + 3 : f.p - tw - 3;
+    g.fillStyle = css("--surface"); g.fillRect(lx - 2, top, tw + 4, h);
+    g.fillStyle = css("--ink"); g.textBaseline = "middle";
+    g.fillText(label, lx, r.y + r.h / 2 - 1); g.font = "11px system-ui, sans-serif";
+  }
+}
+
+// the 4th colour on: too close to another to tell apart alone, so also hatched at 45 degrees
+function hatch(g, x, y, w, h, colour) {
+  g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
+  g.strokeStyle = colour; g.lineWidth = 1.5; g.beginPath();
+  for (let d = x - h; d < x + w; d += 5) { g.moveTo(d, y + h); g.lineTo(d + h, y); }
+  g.stroke(); g.restore();
 }
 
 function frameMarks(g, r, w, xOf) {  // zoomed in past 6 px a frame: each frame a dot on a line, a tick on a lane
