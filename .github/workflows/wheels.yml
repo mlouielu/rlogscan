@@ -1,0 +1,75 @@
+# The PyPI wheels, built and tried: one per platform comma-deps-capnproto has wheels for, each shipping the prebuilt
+# reader compiled against the openpilot release OPENPILOT_REF names, with that release's opendbc bundled, and an sdist,
+# which builds its own reader with rlogscan build. Every wheel is installed in a fresh venv, with no openpilot
+# checkout, and tried on a public commaCarSegments segment (.github/release-wheel.sh).
+#
+# Runs on pushes and pull requests; workflow.yml calls it for a release and publishes what it builds.
+name: wheels
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+env:
+  OPENPILOT_REF: v1.0
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            image: quay.io/pypa/manylinux_2_28_x86_64
+            platform: manylinux_2_28_x86_64
+          - runner: ubuntu-24.04-arm
+            image: quay.io/pypa/manylinux_2_28_aarch64
+            platform: manylinux_2_28_aarch64
+    runs-on: ${{ matrix.runner }}
+    # the manylinux image's old glibc and toolchain make a reader that runs on any manylinux_2_28 system
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: .github/release-wheel.sh ${{ matrix.platform }} g++
+      - name: manylinux check
+        run: auditwheel show dist/*.whl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.platform }}
+          path: dist/*.whl
+
+  macos:
+    # Apple Silicon, the one macOS comma-deps-capnproto has wheels for
+    runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: .github/release-wheel.sh macosx_11_0_arm64 clang++
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-macosx_11_0_arm64
+          path: dist/*.whl
+
+  sdist:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: sdist, without a reader
+        run: |
+          uv build --sdist --out-dir dist
+          ! tar tzf dist/*.tar.gz | grep '\.so$'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdist
+          path: dist/*.tar.gz
