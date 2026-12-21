@@ -18,8 +18,8 @@ into `~/ccs` and decodes a CAN message through the car's own DBC. `dump` prints 
 One signal, a Toyota RAV4's steering angle:
 
 ```
-rlogscan dump ccs:TOYOTA_RAV4_TSS2 --msg STEER_TORQUE_SENSOR --src 0 --field STEER_ANGLE \
-  --n 1 --seed 0 --root ~/ccs | head -4
+rlogscan dump ccs:TOYOTA_RAV4_TSS2 --msg STEER_TORQUE_SENSOR --src 0 \
+  --field STEER_ANGLE --n 1 --seed 0 --root ~/ccs | head -4
 
 segment,t,src,STEER_ANGLE
 8e86b95c9ef75e95/00000098--68af7f1934/15,927.6970597,0,-2.292
@@ -30,7 +30,8 @@ segment,t,src,STEER_ANGLE
 Two signals, a Tesla Model 3's speed and the speed its screen shows:
 
 ```
-rlogscan dump ccs:TESLA_MODEL_3 --msg DI_speed --src 0 --field DI_vehicleSpeed --field DI_uiSpeed \
+rlogscan dump ccs:TESLA_MODEL_3 --msg DI_speed --src 0 \
+  --field DI_vehicleSpeed --field DI_uiSpeed \
   --n 1 --seed 0 --root ~/ccs | head -4
 
 segment,t,src,DI_vehicleSpeed,DI_uiSpeed
@@ -43,7 +44,8 @@ Every signal, summarised by `check`: a Mazda CX-5's four wheel speeds, with the 
 counters and each signal's range:
 
 ```
-rlogscan check ccs:MAZDA_CX5_2022 --msg WHEEL_SPEEDS --src 0 --n 1 --seed 0 --root ~/ccs
+rlogscan check ccs:MAZDA_CX5_2022 --msg WHEEL_SPEEDS --src 0 \
+  --n 1 --seed 0 --root ~/ccs
 
 **WHEEL_SPEEDS** on MAZDA_CX5_2022: 1 of 1 segments, 6000 frames (src 0)
 
@@ -107,7 +109,8 @@ build`, and `rlogscan info` says what is out of date and exits 1. DBC changes ne
 once. Without `--n`, all 3,096 CX-5 segments take about 15 s once downloaded.
 
 ```sh
-rlogscan check ccs:MAZDA_CX5_2022 --msg CRZ_INFO --src 0 --n 3 --seed 0 --root ~/ccs
+rlogscan check ccs:MAZDA_CX5_2022 --msg CRZ_INFO --src 0 \
+  --n 3 --seed 0 --root ~/ccs
 ```
 
 ```text
@@ -236,8 +239,10 @@ every signal of 3 messages 14 times.
 
 ```sh
 # any rlogs, with an event and a CAN signal of their car
-uv run bench/vs_logreader.py rlog.zst --event carState --fields vEgo,aEgo --msg BrakeSysFeatures \
-  --signal Veh_V_ActlBrk --msgs BrakeSysFeatures,EngVehicleSpThrottle2
+uv run bench/vs_logreader.py rlog.zst \
+  --event carState --fields vEgo,aEgo \
+  --msg BrakeSysFeatures --signal Veh_V_ActlBrk \
+  --msgs BrakeSysFeatures,EngVehicleSpThrottle2
 ```
 
 ## License
