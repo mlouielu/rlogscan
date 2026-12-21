@@ -97,6 +97,20 @@ def times(a: float, b: float) -> str:
   return f"{r:.1f}×" if r < 10 else f"{r:.0f}×"
 
 
+def totals(paths, msg, msgs, bus) -> tuple[int, int, int, int]:
+  """what the segments hold: events, CAN frames, and the frames of msg and of msgs on the bus"""
+  events = frames = one = several = 0
+  for p in paths:
+    log = Log(p)
+    events += log.span()[2]
+    f = log.can()
+    frames += len(f.t)
+    r = Route([p])
+    one += len(r.msg(msg, src=bus))
+    several += sum(len(r.msg(m, src=bus)) for m in msgs)
+  return events, frames, one, several
+
+
 def timed(fn, paths):
   """fn over each path, in turn: (seconds, results)"""
   t = time.perf_counter()
@@ -172,7 +186,10 @@ def main():
   agree_threaded = sum(np.array_equal(np.asarray(x, float), y) for x, y in zip(a, b, strict=True))
 
   routes = len({p.parent.parent for p in paths})
-  print(f"{len(paths)} segments of {routes} routes, {mb:,.0f} MB of rlog.zst; CAN through {dbc}, bus {args.bus}\n")
+  events, frames, one, several = totals(paths, args.msg, msgs, args.bus)
+  print(f"{len(paths)} segments of {routes} routes, {mb:,.0f} MB of rlog.zst: {events:,} events, "
+        f"{frames:,} CAN frames; {one:,} {args.msg} frames, {several:,} of {', '.join(msgs)}; "
+        f"CAN through {dbc}, bus {args.bus}\n")
   print("| task | LogReader | rlogscan | faster | values agree |")
   print("|---|---|---|---|---|")
   for name, ta, tb, agree in rows:

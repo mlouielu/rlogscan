@@ -261,6 +261,9 @@ checks that every value agrees, and times them:
 uv run bench/vs_logreader.py ccs:MAZDA_CX5_2022 --root ~/ccs
 ```
 
+The 100 segments, of 93 routes, are 135 MB of rlog.zst: 659,861 events and 31,432,048 CAN frames. `ENGINE_DATA` has
+599,674 of those frames, and the three messages 1,199,385.
+
 | 100 segments of 93 routes, 135 MB | LogReader | rlogscan | faster |
 |---|---|---|---|
 | an event's fields: `pandaStates` voltage, current | 2.00 s | 1.10 s | 1.8× |
