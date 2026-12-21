@@ -172,6 +172,22 @@ sel = select(log)
 ({0: ['mazda_2017'], 2: ['mazda_2017']}, 'carParams MAZDA_CX5_2022 pt')
 ```
 
+A DBC needn't be a file: wherever `dbc=` takes a name or a path (`Route`, `CarSegments`, `select`, `load_dbc`), it
+also takes DBC text, or a dict of messages with signals in `--bits` notation, parsed by opendbc as a file would be:
+
+```python
+cam = {"CAM_TSR_OBJECT": {"address": 0x21D,                     # "size": 8 by default
+                          "signals": {"N": "15|8@0+", "STATE": "7|8@0+"},
+                          "values": {"STATE": {127: "idle"}}}}
+Route([P], dbc={2: cam}).msg("CAM_TSR_OBJECT", src=2)["N"]
+```
+
+```text
+array([63., 63., 63., ..., 63., 63., 63.], shape=(2844,))
+```
+
+It is named `inline_<hash>` in `tab.meta["dbc"]`, with the sha256 of its text, as a file is.
+
 `select(log, dbc={"pt": "findings.dbc"})` replaces one role and keeps the others from carParams;
 `select(log, dbc={0: ["mazda_2017"]})` sets a bus outright, without carParams. `sel.for_src(128)` gives an echo's
 DBCs: bus 0's.

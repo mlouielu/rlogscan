@@ -27,7 +27,7 @@ Generated from the docstrings of the Python API. For worked examples with their 
 
 ```{eval-rst}
 .. automodule:: rlogscan.decode
-   :members: load_dbc, decode, bits_dbc, raw, value_names, find_message, raw_values
+   :members: load_dbc, decode, inline_dbc, bits_dbc, raw, value_names, find_message, raw_values
 ```
 
 ## rlogscan.dbcs

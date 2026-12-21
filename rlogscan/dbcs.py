@@ -20,7 +20,7 @@ from functools import cache
 from pathlib import Path
 
 from rlogscan import env
-from rlogscan.decode import dbc_text
+from rlogscan.decode import dbc_text, inline_dbc, is_inline
 from rlogscan.reader import Log
 
 
@@ -51,9 +51,10 @@ class Selection:
 
 
 def source(name: str, why: str) -> Source:
-  """the DBC's provenance: name an opendbc DBC (generated ones included) or a .dbc path"""
-  _, file, text = dbc_text(name)
-  return Source(name, file, hashlib.sha256(text).hexdigest(), why)
+  """the DBC's provenance: name an opendbc DBC (generated ones included), a .dbc path, or an inline: reference (named
+  inline_<sha256 prefix>)"""
+  short, file, text = dbc_text(name)
+  return Source(short if file.startswith("inline:") else name, file, hashlib.sha256(text).hexdigest(), why)
 
 
 @cache
@@ -86,7 +87,10 @@ def port_buses(platform: str, log_flags: int = 0,
 
 
 def _names(v) -> list[str]:
-  return [str(v)] if isinstance(v, (str, Path)) else [str(x) for x in v]
+  """an override's DBCs, one or a list: names, paths, or DBCs given inline (a dict or DBC text), held as their inline:
+  reference"""
+  given = [v] if isinstance(v, (str, Path, dict)) else list(v)
+  return [inline_dbc(x) if is_inline(x) else str(x) for x in given]
 
 
 def car_params(log: Log) -> tuple[str, int, bool] | None:

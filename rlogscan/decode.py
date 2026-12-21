@@ -53,9 +53,59 @@ def layout_problems(dbc) -> list[str]:
   return problems
 
 
+_inline: dict[str, bytes] = {}  # DBCs given as text or a dict, by their reference, "inline:<sha256 of the text>"
+
+
+def inline_dbc(dbc) -> str:
+  """a DBC given as text, or as a dict of messages, held in memory: the reference, "inline:<sha256>", that load_dbc
+  and the dbc= overrides of Route, select and CarSegments take as they take a name or a path. The dict is
+  {message: {"address": int, "signals": {signal: "START|SIZE@ORDER+ [(FACTOR,OFFSET)]"}, "size": bytes (8),
+  "values": {signal: {value: name}}}}, signals in DBC notation as --bits takes them. ValueError when it isn't one"""
+  text = (_dict_dbc(dbc) if isinstance(dbc, dict) else str(dbc)).encode()
+  ref = f"inline:{hashlib.sha256(text).hexdigest()}"
+  _inline[ref] = text
+  return ref
+
+
+def is_inline(dbc) -> bool:
+  """whether a dbc= value is a DBC itself, a dict or its text, rather than a name or a path"""
+  return isinstance(dbc, dict) or (isinstance(dbc, str) and "BO_ " in dbc)
+
+
+def _dict_dbc(messages: dict) -> str:
+  """a dict of messages (inline_dbc) as DBC text"""
+  lines = []
+  for msg, d in messages.items():
+    if not re.fullmatch(r"\w+", str(msg)) or not isinstance(d, dict) or not isinstance(d.get("address"), int):
+      raise ValueError(f"{msg!r}: a message is NAME: {{'address': int, 'signals': {{...}}}}")
+    lines.append(f"BO_ {d['address']} {msg}: {int(d.get('size', 8))} XXX")
+    signals = d.get("signals") or {}
+    if not signals:
+      raise ValueError(f"{msg}: give its signals, {{name: 'START|SIZE@ORDER+'}}")
+    for name, spec in signals.items():
+      m = BITS.fullmatch(str(spec).strip())
+      if not re.fullmatch(r"\w+", name) or m is None:  # a DBC signal name: letters, digits, _
+        raise ValueError(f"{msg}.{name}={spec}: give NAME=START|SIZE@ORDER+ (ORDER 1 Intel, 0 Motorola; + or - for "
+                         "the sign), optionally (FACTOR,OFFSET), e.g. B1=15|8@0+")
+      start, size, order, sign, factor, offset = m.groups()
+      lines.append(f' SG_ {name} : {start}|{size}@{order}{sign} ({factor or 1},{offset or 0}) [0|0] "" XXX')
+  for msg, d in messages.items():
+    for name, names in (d.get("values") or {}).items():
+      pairs = " ".join(f'{int(v)} "{label}"' for v, label in names.items())
+      lines.append(f"VAL_ {d['address']} {name} {pairs} ;")
+  return "\n".join(lines) + "\n"
+
+
 def dbc_text(name_or_path) -> tuple[str, str, bytes]:
   """a DBC's name (as opendbc names it), file and text, looked up as opendbc does: a .dbc path, else an opendbc name,
-  generated ones (file "generated:<name>") before files"""
+  generated ones (file "generated:<name>") before files. A DBC given inline (inline_dbc), or as a dict or text here,
+  is named inline_<sha256 prefix>, its file its reference"""
+  if is_inline(name_or_path):
+    name_or_path = inline_dbc(name_or_path)
+  if isinstance(name_or_path, str) and name_or_path.startswith("inline:"):
+    if (text := _inline.get(name_or_path)) is None:
+      raise FileNotFoundError(f"DBC not found: {name_or_path} (an inline DBC of another process)")
+    return f"inline_{name_or_path[7:15]}", name_or_path, text
   env.use_openpilot()
   from opendbc import DBC_PATH, get_generated_dbcs
   p = Path(name_or_path)
@@ -124,16 +174,12 @@ def bits_dbc(address: int, specs: dict[str, str]):
   """a DBC of one message at address, BITS, whose signals are specs, {name: "START|SIZE@ORDER+"} in DBC notation with
   an optional "(FACTOR,OFFSET)", parsed by opendbc: decode reads them as it reads any DBC's. ValueError for a spec that
   isn't one, or reaches past byte 7 (Log.can keeps a frame's first 8 bytes)"""
-  lines = [f"BO_ {address} BITS: 8 XXX"]
-  for name, spec in specs.items():
-    m = BITS.fullmatch(spec.strip())
-    if not re.fullmatch(r"\w+", name) or m is None:  # a DBC signal name: letters, digits, _
-      raise ValueError(f"{name}={spec}: give NAME=START|SIZE@ORDER+ (ORDER 1 Intel, 0 Motorola; + or - for the sign), "
-                       "optionally (FACTOR,OFFSET), e.g. B1=15|8@0+")
-    start, size, order, sign, factor, offset = m.groups()
-    lines.append(f' SG_ {name} : {start}|{size}@{order}{sign} ({factor or 1},{offset or 0}) [0|0] "" XXX')
-  dbc = _dbc_module().DBC.__wrapped__.__new__(_dbc_module().DBC.__wrapped__)
-  dbc._parse_content("bits", "\n".join(lines) + "\n")
+  try:
+    with warnings.catch_warnings():  # a layout past byte 7 is the error below, not a warning
+      warnings.simplefilter("ignore", DBCLayoutWarning)
+      dbc = load_dbc({"BITS": {"address": address, "signals": specs}})
+  except ValueError as e:
+    raise ValueError(str(e).removeprefix("BITS.")) from None
   for sig in dbc.addr_to_msg[address].sigs.values():
     if max(sig.msb, sig.lsb) // 8 > 7:
       raise ValueError(f"{sig.name}={specs[sig.name]} reaches past byte 7: only a frame's first 8 bytes are read")
