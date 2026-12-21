@@ -11,6 +11,7 @@ from functools import cache
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+CSRC = Path(__file__).resolve().parent / "csrc"  # the reader's C++ source, shipped in the package
 # the generated sources the reader compiles in, and the hash covers
 CEREAL_SCHEMAS = ("log", "car", "custom", "deprecated")
 
@@ -62,16 +63,24 @@ def cereal_hash() -> str:
   return h.hexdigest()
 
 
-def reader_source_hash() -> str | None:
-  """sha256 over the reader's C++ sources (csrc/), names included; None where they aren't (an installed package)"""
-  sources = sorted((REPO / "csrc").glob("*.[ch]*"))
-  if not sources:
-    return None
+def reader_source_hash() -> str:
+  """sha256 over the reader's C++ sources (rlogscan/csrc/), names included"""
+  sources = sorted(CSRC.glob("*.[ch]*"))
   h = hashlib.sha256()
   for p in sources:
     h.update(p.name.encode() + b"\0")
     h.update(p.read_bytes())
   return h.hexdigest()
+
+
+def describe(repo: Path) -> str:
+  """the checkout's version as git describes it: its tag (v1.0), or the tag and commits since, or a commit"""
+  try:
+    out = subprocess.run(["git", "-C", str(repo), "describe", "--tags", "--always"], capture_output=True, text=True,
+                         check=True)
+  except (OSError, subprocess.CalledProcessError):
+    return "unknown"
+  return out.stdout.strip()
 
 
 @cache

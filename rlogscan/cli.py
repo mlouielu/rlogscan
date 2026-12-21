@@ -58,19 +58,8 @@ def _warning(message, category, filename, lineno, file=None, line=None):
 
 @main.command()
 def info():
-  """the openpilot checkout and the reader build"""
+  """the reader build, the openpilot checkout, and whether the reader is up to date with it"""
   click.echo(f"rlogscan {__version__}")
-  try:
-    root = env.openpilot_root()
-  except RuntimeError as e:
-    click.echo(f"openpilot: {e}")
-    raise SystemExit(1) from None
-  click.echo(f"openpilot: {root} ({env.git_commit(root) or 'no git'})")
-  click.echo(f"opendbc:   {env.opendbc_root()} ({env.git_commit(env.opendbc_root()) or 'no git'})")
-  try:
-    click.echo(f"cereal:    {env.cereal_hash()[:12]} ({env.cereal_gen()})")
-  except OSError:
-    click.echo(f"cereal:    not generated in {env.cereal_gen()}: rlogscan build generates it")
   try:
     with warnings.catch_warnings():  # its out-of-date warning: said below
       warnings.simplefilter("ignore")
@@ -78,27 +67,46 @@ def info():
   except ImportError as e:
     click.echo(f"reader:    {e}")
     raise SystemExit(1) from None
+  kind = "shipped with rlogscan" if reader.SHIPPED else "built here"
+  click.echo(f"reader:    {reader.LIB}")
+  click.echo(f"           {kind}, against openpilot {reader.BUILT_FROM}: cereal {reader.BUILT_CEREAL_HASH[:12]}, "
+             f"source {reader.BUILT_SOURCE_HASH[:12]}")
+  try:
+    root = env.openpilot_root()
+  except RuntimeError as e:
+    click.echo(f"openpilot: {e}: decoding CAN needs its opendbc")
+    raise SystemExit(1) from None
+  click.echo(f"openpilot: {root} ({env.describe(root)})")
+  click.echo(f"opendbc:   {env.opendbc_root()} ({env.git_commit(env.opendbc_root()) or 'no git'})")
+  try:
+    click.echo(f"cereal:    {env.cereal_hash()[:12]} ({env.cereal_gen()})")
+  except OSError:
+    click.echo(f"cereal:    not generated in {env.cereal_gen()}")
   stale = reader.stale()
-  built = f"cereal {reader.BUILT_CEREAL_HASH[:12]}, source {reader.BUILT_SOURCE_HASH[:12]}"
-  click.echo(f"reader:    {reader.LIB} ({built})")
   for why in stale:
-    click.echo(f"           out of date: {why}")
-  click.echo("           run rlogscan build" if stale else "           up to date")
+    click.echo(f"out of date: {why}")
   if stale:
+    click.echo("run rlogscan build")
     raise SystemExit(1)
+  if reader.SHIPPED and reader.cereal_differs():
+    click.echo(f"up to date; the checkout's cereal isn't {reader.BUILT_FROM}'s: rlogscan build reads the fields it "
+               "adds")
+  else:
+    click.echo("up to date")
 
 
 @main.command()
 @click.option("--cxx", default="g++", show_default=True, help="the C++ compiler")
 @click.option("--gen-cereal", is_flag=True, help="regenerate cereal's C++, as openpilot's scons does")
-def build(cxx, gen_cereal):
+@click.option("--shipped", is_flag=True, hidden=True, help="the reader a wheel ships, against an openpilot release")
+def build(cxx, gen_cereal, shipped):
   """build the reader against the openpilot checkout, generating cereal's C++ first if it hasn't been"""
   import subprocess
 
   from rlogscan.build import OUT
   from rlogscan.build import build as run
   try:
-    cereal_hash = run(cxx, gen_cereal, echo=lambda s: click.echo(s, err=True))
+    cereal_hash = run(cxx, gen_cereal, echo=lambda s: click.echo(s, err=True), shipped=shipped)
   except (RuntimeError, subprocess.CalledProcessError) as e:
     raise click.ClickException(str(e)) from None
   click.echo(f"built {OUT} (cereal {cereal_hash[:12]})")

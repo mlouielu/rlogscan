@@ -1,8 +1,12 @@
-"""Build the reader, rlogscan/_rlog_capnp.so (csrc/rlog_capnp.cc), against the capnproto that openpilot vendors (the
-comma-deps-capnproto package) and cereal's generated C++ (openpilot/cereal/gen/cpp). The hashes of the generated C++
-and of csrc/ are compiled in, so the reader can tell when either has changed since.
+"""Build the reader, rlogscan/_rlog_capnp.so (rlogscan/csrc/rlog_capnp.cc), against the capnproto that openpilot
+vendors (the comma-deps-capnproto package) and cereal's generated C++ (openpilot/cereal/gen/cpp). Compiled in: the
+hashes of the generated C++ and of csrc/, so the reader can tell when either has changed since, and the openpilot it was
+built against, as git describes it.
 
   rlogscan build [--cxx clang++] [--gen-cereal]
+
+A wheel ships a reader built against an openpilot release (shipped=True): it reads logs of any version, and a
+checkout's newer cereal is no reason to rebuild unless its new fields are wanted.
 
 A checkout that hasn't been built has no generated C++: it is generated first with capnproto's capnpc, as openpilot's
 scons does (--gen-cereal regenerates it anyway). The reader is written next to the old one and renamed over it, so a
@@ -31,22 +35,22 @@ def gen_cereal(capnproto, echo=print):
   subprocess.run(cmd, check=True, env={**os.environ, "PATH": f"{capnproto.BIN_DIR}:{os.environ.get('PATH', '')}"})
 
 
-def build(cxx: str = "g++", regen: bool = False, echo=print) -> str:
+def build(cxx: str = "g++", regen: bool = False, echo=print, shipped: bool = False) -> str:
   """the reader, built; the hash of the cereal C++ it was built from. RuntimeError when it can't be"""
   try:
     import capnproto
   except ImportError:
     raise RuntimeError("the capnproto package (comma-deps-capnproto) is missing: run uv sync") from None
-  source = env.REPO / "csrc" / "rlog_capnp.cc"
-  if not source.exists():
-    raise RuntimeError(f"no {source}: building needs a checkout of rlogscan")
+  source = env.CSRC / "rlog_capnp.cc"
   if regen or not all(p.exists() for p in env.cereal_sources()):
     gen_cereal(capnproto, echo)
   sources = [source] + [p for p in env.cereal_sources() if p.suffix == ".c++"]
   cereal_hash, source_hash = env.cereal_hash(), env.reader_source_hash()
+  built_from = env.describe(env.openpilot_root())
   tmp = OUT.with_name(f".{OUT.name}.{os.getpid()}")
   cmd = [cxx, "-O2", "-std=c++17", "-fPIC", "-shared", "-w", f'-DRLOGSCAN_CEREAL_HASH="{cereal_hash}"',
-         f'-DRLOGSCAN_SOURCE_HASH="{source_hash}"', *map(str, sources), f"-I{capnproto.INCLUDE_DIR}",
+         f'-DRLOGSCAN_SOURCE_HASH="{source_hash}"', f'-DRLOGSCAN_BUILT_FROM="{built_from}"',
+         f"-DRLOGSCAN_SHIPPED={int(shipped)}", *map(str, sources), f"-I{capnproto.INCLUDE_DIR}",
          f"-I{env.cereal_gen()}", f"-L{capnproto.LIB_DIR}", "-lcapnp", "-lkj", "-lpthread", "-o", str(tmp)]
   echo(" ".join(cmd))
   try:

@@ -14,6 +14,8 @@
 //   rlog_text     a Text field by name, down such a path
 //   rlog_cereal_hash  the hash of the cereal C++ this was built from (RLOGSCAN_CEREAL_HASH, set by rlogscan build)
 //   rlog_source_hash  the hash of csrc/ it was built from (RLOGSCAN_SOURCE_HASH, set by rlogscan build)
+//   rlog_built_from   the openpilot it was built against, as git describes it (RLOGSCAN_BUILT_FROM)
+//   rlog_shipped  1 for the reader a wheel ships, built against an openpilot release; 0 for one built locally
 //   rlog_fast     reads from words on or off
 //   rlog_abi      the version of these signatures
 //
@@ -37,6 +39,12 @@
 #endif
 #ifndef RLOGSCAN_SOURCE_HASH
 #define RLOGSCAN_SOURCE_HASH "unknown"
+#endif
+#ifndef RLOGSCAN_BUILT_FROM
+#define RLOGSCAN_BUILT_FROM "unknown"
+#endif
+#ifndef RLOGSCAN_SHIPPED
+#define RLOGSCAN_SHIPPED 0
 #endif
 
 namespace {
@@ -466,6 +474,10 @@ extern "C" {
 const char *rlog_cereal_hash() { return RLOGSCAN_CEREAL_HASH; }
 
 const char *rlog_source_hash() { return RLOGSCAN_SOURCE_HASH; }
+
+const char *rlog_built_from() { return RLOGSCAN_BUILT_FROM; }
+
+int rlog_shipped() { return RLOGSCAN_SHIPPED; }
 
 // bumped on every change of these functions' signatures, so reader.py refuses a stale build instead of crashing
 int rlog_abi() { return 5; }
