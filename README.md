@@ -4,7 +4,7 @@ Read openpilot rlogs fast and at scale: CAN decoded through the car's own DBCs, 
 your routes or thousands of [commaCarSegments](https://huggingface.co/datasets/commaai/commaCarSegments) at once,
 from the command line or Python.
 
-**Docs:** [docs/](docs/index.md)
+**Docs:** [mlouielu.github.io/rlogscan](https://mlouielu.github.io/rlogscan/)
 
 ## Quick start
 
@@ -37,6 +37,21 @@ Have an openpilot checkout already, a fork or a built one? Clone rlogscan into i
 
 ## Build and install
 
+From PyPI, for Linux (x86_64, aarch64) and macOS (arm64). The wheel ships a reader built against openpilot v1.0;
+the openpilot checkout is still needed, for its opendbc:
+
+```sh
+pip install rlogscan
+
+# where the openpilot checkout is
+export OPENPILOT_ROOT=~/openpilot
+
+# the reader, the checkout, and whether they match
+rlogscan info
+```
+
+From a clone, as in the quick start:
+
 ```sh
 # the venv, cereal's C++ if openpilot hasn't been built, then the reader
 uv run rlogscan build
@@ -45,14 +60,17 @@ uv run rlogscan build
 uv run rlogscan info
 ```
 
-rlogscan looks for openpilot in the directories above it; anywhere else, set `OPENPILOT_ROOT`. `uv run rlogscan`
-runs the CLI, or activate `.venv` to run `rlogscan` directly. See [Install](docs/install.md).
+A clone finds openpilot in the directories above it; anywhere else, set `OPENPILOT_ROOT`. See
+[Install](https://mlouielu.github.io/rlogscan/install.html).
 
 ## When to rebuild
 
-Rerun `uv run rlogscan build` when openpilot's cereal schema changes, or rlogscan's reader in `csrc/` does. Every
-command then warns `... changed since the reader was built: run rlogscan build`, and `rlogscan info` says what is out
-of date and exits 1. DBC changes need no rebuild.
+The reader a wheel ships reads logs of any openpilot version. Rebuild it (`rlogscan build`) only to read fields a
+newer or forked cereal adds; `rlogscan info` says when the checkout's cereal differs.
+
+A reader built from a clone: rerun `uv run rlogscan build` when openpilot's cereal schema changes, or rlogscan's
+reader in `rlogscan/csrc/` does. Every command then warns `... changed since the reader was built: run rlogscan
+build`, and `rlogscan info` says what is out of date and exits 1. DBC changes need no rebuild.
 
 ## How-to
 
@@ -97,7 +115,10 @@ ffb6de6f9b0bfadf/0000000a--5aa760d83e/20,0,8708.079209,8708.399588,0.320379531,3
 ffb6de6f9b0bfadf/0000000a--5aa760d83e/20,0,8738.139072,8747.908764,9.769691611,978,47.2196116
 ```
 
-More in the [command line](docs/cli.md), [commaCarSegments](docs/ccs.md) and [Python](docs/python.md) docs.
+More in the docs:
+[command line](https://mlouielu.github.io/rlogscan/cli.html),
+[commaCarSegments](https://mlouielu.github.io/rlogscan/ccs.html),
+[Python](https://mlouielu.github.io/rlogscan/python.html).
 
 ### LogReader and rlogscan
 
@@ -155,7 +176,7 @@ accel = r.msg("CRZ_INFO", src=0)["ACCEL_CMD"]
 
 Both give the same values, and the tests compare them; rlogscan is 12 to 57 times faster on CAN (see
 [Benchmark](#benchmark)). LogReader is still the tool for routes by name from comma connect, and for whole message
-objects. See [Coming from LogReader](docs/python.md#coming-from-logreader).
+objects. See [Coming from LogReader](https://mlouielu.github.io/rlogscan/python.html#coming-from-logreader).
 
 ## Benchmark
 
@@ -192,4 +213,4 @@ uv run bench/vs_logreader.py rlog.zst --event carState --fields vEgo,aEgo --msg 
 
 ## License
 
-[BSD-3-Clause-Clear](LICENSE).
+[BSD-3-Clause-Clear](https://github.com/mlouielu/rlogscan/blob/main/LICENSE).
