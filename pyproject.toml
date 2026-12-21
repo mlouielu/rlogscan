@@ -17,8 +17,8 @@ classifiers = [
   "Programming Language :: Python :: 3",
   "Topic :: Scientific/Engineering",
 ]
-# opendbc comes from the openpilot checkout (OPENPILOT_ROOT), not from here; wheels ship a reader built against an
-# openpilot release's cereal, and rlogscan build rebuilds it against the checkout's
+# opendbc comes from the openpilot checkout (OPENPILOT_ROOT), not from here. The wheels include a prebuilt reader,
+# compiled against an openpilot release's cereal; rlogscan build rebuilds it against the checkout's
 dependencies = [
   "click >= 8.1",
   # building the reader (rlogscan build): capnproto's capnpc, headers and libraries, as openpilot vendors them

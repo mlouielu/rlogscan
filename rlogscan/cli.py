@@ -67,7 +67,7 @@ def info():
   except ImportError as e:
     click.echo(f"reader:    {e}")
     raise SystemExit(1) from None
-  kind = "shipped with rlogscan" if reader.SHIPPED else "built here"
+  kind = "prebuilt, from the PyPI wheel" if reader.SHIPPED else "built here"
   click.echo(f"reader:    {reader.LIB}")
   click.echo(f"           {kind}, against openpilot {reader.BUILT_FROM}: cereal {reader.BUILT_CEREAL_HASH[:12]}, "
              f"source {reader.BUILT_SOURCE_HASH[:12]}")
@@ -98,7 +98,7 @@ def info():
 @main.command()
 @click.option("--cxx", default="g++", show_default=True, help="the C++ compiler")
 @click.option("--gen-cereal", is_flag=True, help="regenerate cereal's C++, as openpilot's scons does")
-@click.option("--shipped", is_flag=True, hidden=True, help="the reader a wheel ships, against an openpilot release")
+@click.option("--shipped", is_flag=True, hidden=True, help="the prebuilt reader for the PyPI wheels")
 def build(cxx, gen_cereal, shipped):
   """build the reader against the openpilot checkout, generating cereal's C++ first if it hasn't been"""
   import subprocess
