@@ -9,7 +9,7 @@ For *using* rlogscan, see `skills/rlogscan/SKILL.md` and the README. This file i
   - `rlogscan build` (`rlogscan/build.py`) compiles it into `rlogscan/_rlog_capnp.so`, with the hashes of the cereal
     C++ and of `csrc/` it was built from, and the openpilot it was built against: a reader built here warns when either
     hash changes, and `rlogscan info` exits 1. The PyPI wheels include a prebuilt reader,
-    compiled against an openpilot release (`--shipped`, by `.github/workflows/workflow.yml`), which warns only when
+    compiled against an openpilot release (`--shipped`, by `.github/workflows/wheels.yml`), which warns only when
     its source changed.
 - `rlogscan/env.py`: which openpilot: a checkout (`OPENPILOT_ROOT`, `set_openpilot`, a parent directory), else what the
   wheel bundles in `rlogscan/_vendor/`: openpilot v1.0's opendbc, copied by `rlogscan build --shipped` from the
@@ -36,9 +36,10 @@ For *using* rlogscan, see `skills/rlogscan/SKILL.md` and the README. This file i
 - `bench/vs_logreader.py`: LogReader (and CANParser) against rlogscan, timed and checked to agree; the README's
   benchmark table is its output on 100 CX-5 segments.
 - `.github/workflows/`: `test.yml` (the tests and ruff against upstream openpilot master), `docs.yml` (the docs, to
-  Pages from main) and `workflow.yml` (the PyPI release: a wheel per platform by `.github/release-wheel.sh`, each
-  tried in a fresh venv; published by trusted publishing on a `v*` tag). PyPI's trusted publisher names
-  `workflow.yml` and the `pypi` environment: don't rename either.
+  Pages from main), `wheels.yml` (on every push and pull request: a wheel per platform by `.github/release-wheel.sh`,
+  each tried in a fresh venv, and the sdist) and `workflow.yml` (the PyPI release, on a `v*` tag only: it calls
+  `wheels.yml`, then publishes by trusted publishing). PyPI's trusted publisher names `workflow.yml` and the `pypi`
+  environment: don't rename either, and keep publishing in it.
 
 ## Build and test
 
@@ -53,10 +54,11 @@ uv sync --group docs && .venv/bin/sphinx-build -W docs docs/_build   # the docs,
 ## Release
 
 1. Bump `version` in `pyproject.toml` (and `rlogscan/__init__.py`'s `__version__`), merge develop into main.
-2. Push main, and wait for `workflow.yml` to build and try every wheel.
-3. Tag `v<version>` on main and push the tag: the same workflow publishes to PyPI. A version is never reusable.
+2. Push main, and wait for `wheels.yml` to build and try every wheel.
+3. Tag `v<version>` on main and push the tag: `workflow.yml` builds them again and publishes to PyPI. A version is
+   never reusable.
 
-To ship a reader against a newer openpilot release, change `OPENPILOT_REF` in `workflow.yml`.
+To ship a reader against a newer openpilot release, change `OPENPILOT_REF` in `wheels.yml`.
 
 ## Rules
 
