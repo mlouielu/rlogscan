@@ -107,7 +107,7 @@ build`, and `rlogscan info` says what is out of date and exits 1. DBC changes ne
 once. Without `--n`, all 3,096 CX-5 segments take about 15 s once downloaded.
 
 ```sh
-rlogscan check ccs:MAZDA_CX5_2022 --msg CRZ_INFO --src 0 --n 3 --seed 0
+rlogscan check ccs:MAZDA_CX5_2022 --msg CRZ_INFO --src 0 --n 3 --seed 0 --root ~/ccs
 ```
 
 ```text
@@ -130,11 +130,11 @@ rate src 0: 50.0 Hz, longest gap 0.031 s (`b36f9b30a01c8521/0000054e--883510d70d
 **Find every stretch where something held:** each stop of a drive, from where `SPEED == 0` held row after row.
 
 ```sh
-# a public CX-5 segment with two stops
-rlogscan ccs download ffb6de6f9b0bfadf/0000000a--5aa760d83e/20
+# a public CX-5 segment with two stops, into ~/ccs
+rlogscan ccs download ffb6de6f9b0bfadf/0000000a--5aa760d83e/20 --root ~/ccs
 
 # each stop: where SPEED == 0 held, row after row
-rlogscan runs $RLOGSCAN_CCS/segments/ffb6de6f9b0bfadf/0000000a--5aa760d83e/20/rlog.zst \
+rlogscan runs ~/ccs/segments/ffb6de6f9b0bfadf/0000000a--5aa760d83e/20/rlog.zst \
   --msg ENGINE_DATA --src 0 --where "SPEED == 0"
 ```
 
