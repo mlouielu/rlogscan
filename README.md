@@ -9,66 +9,52 @@ from the command line or Python.
 ## Quick start
 
 ```sh
-# openpilot, with its opendbc: rlogscan reads with its cereal and DBCs
-git clone --depth 1 https://github.com/commaai/openpilot.git
-git -C openpilot submodule update --init --depth 1 opendbc_repo
-
-# rlogscan inside it, where it finds openpilot
-git clone https://github.com/mlouielu/rlogscan openpilot/rlogscan
-cd openpilot/rlogscan
-
-# build the reader
-uv run rlogscan build
+pip install rlogscan
 
 # one public CX-5 segment, into ~/ccs
-uv run rlogscan ccs download MAZDA_CX5_2022 --n 1 --root ~/ccs
+rlogscan ccs download MAZDA_CX5_2022 --n 1 --root ~/ccs
 
 # its rate, gaps and each signal's values
-uv run rlogscan check ccs:MAZDA_CX5_2022 --msg CRZ_CTRL --src 0 --no-download --root ~/ccs
+rlogscan check ccs:MAZDA_CX5_2022 --msg CRZ_CTRL --src 0 --no-download --root ~/ccs
 ```
 
-Have an openpilot checkout already, a fork or a built one? Clone rlogscan into it instead.
+## Install
 
-## Prerequisites
-
-- Linux, git, a C++17 compiler, Python 3.12+ and [uv](https://docs.astral.sh/uv/)
-- An [openpilot](https://github.com/commaai/openpilot) checkout with its `opendbc_repo` submodule: rlogscan reads
-  with its cereal schema, DBCs and car ports, so a fork works too
-
-## Build and install
-
-From PyPI, for Linux (x86_64, aarch64) and macOS (arm64). The wheel includes a prebuilt reader, compiled against
-openpilot v1.0, so nothing is compiled on install. An openpilot checkout is still needed, for its opendbc:
+From PyPI, for Linux (x86_64, aarch64) and macOS (arm64), with Python 3.12 or newer. The wheel bundles what rlogscan
+needs from openpilot v1.0: a prebuilt reader, compiled against its cereal, and its opendbc, for the DBCs and car
+ports. Nothing is compiled, and no openpilot checkout is needed.
 
 ```sh
 pip install rlogscan
 
-# where the openpilot checkout is
-export OPENPILOT_ROOT=~/openpilot
-
-# the reader, the checkout, and whether they match
+# the reader and the opendbc in use
 rlogscan info
 ```
 
-From a clone, as in the quick start:
+To read with a fork's or a newer openpilot, point rlogscan at its checkout: `OPENPILOT_ROOT=~/openpilot`, or
+`rlogscan.set_openpilot("~/openpilot")` from Python. Its opendbc is then used instead, and `rlogscan build` (about 5 s,
+with git, a C++17 compiler) rebuilds the reader against its cereal, for the fields it adds.
+
+From a clone, inside an openpilot checkout, where it finds it:
 
 ```sh
+git clone --depth 1 https://github.com/commaai/openpilot.git
+git -C openpilot submodule update --init --depth 1 opendbc_repo
+git clone https://github.com/mlouielu/rlogscan openpilot/rlogscan
+cd openpilot/rlogscan
+
 # the venv, cereal's C++ if openpilot hasn't been built, then the reader
 uv run rlogscan build
-
-# the openpilot checkout, and whether the reader is up to date with it
-uv run rlogscan info
 ```
 
-A clone finds openpilot in the directories above it; anywhere else, set `OPENPILOT_ROOT`. See
-[Install](https://mlouielu.github.io/rlogscan/install.html).
+See [Install](https://mlouielu.github.io/rlogscan/install.html).
 
 ## When to rebuild
 
-The prebuilt reader from PyPI reads logs of any openpilot version. Rebuild it (`rlogscan build`) only to read fields
-that a newer or forked cereal adds; `rlogscan info` says when the checkout's cereal differs.
+The prebuilt reader reads logs of any openpilot version. Rebuild it (`rlogscan build`) only to read fields that a
+newer or forked cereal adds; `rlogscan info` says when the checkout's cereal differs.
 
-A reader built from a clone: rerun `uv run rlogscan build` when openpilot's cereal schema changes, or rlogscan's
+A reader built from a checkout is tied to it: rerun `rlogscan build` when its cereal schema changes, or rlogscan's
 reader in `rlogscan/csrc/` does. Every command then warns `... changed since the reader was built: run rlogscan
 build`, and `rlogscan info` says what is out of date and exits 1. DBC changes need no rebuild.
 
@@ -213,4 +199,5 @@ uv run bench/vs_logreader.py rlog.zst --event carState --fields vEgo,aEgo --msg 
 
 ## License
 
-[BSD-3-Clause-Clear](https://github.com/mlouielu/rlogscan/blob/main/LICENSE).
+[BSD-3-Clause-Clear](https://github.com/mlouielu/rlogscan/blob/main/LICENSE). The wheels bundle
+[opendbc](https://github.com/commaai/opendbc) (MIT, comma.ai), with its license.

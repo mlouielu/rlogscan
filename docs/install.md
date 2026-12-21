@@ -15,17 +15,30 @@
 ```sh
 pip install rlogscan
 
-# where the openpilot checkout is: rlogscan decodes CAN with its opendbc
-export OPENPILOT_ROOT=~/openpilot
-
-# the reader, the checkout, and whether they match
+# the reader and the opendbc in use
 rlogscan info
 ```
 
-The wheel includes a prebuilt reader, compiled against openpilot v1.0's cereal, so nothing is compiled on install.
-It reads logs of any openpilot version. Fields added after v1.0, by a newer openpilot or a fork, need `rlogscan
-build`, which rebuilds it against the checkout in about 5 s. Reading events (`rlogscan.reader.Log`) needs no
-checkout at all; decoding CAN does, for its opendbc.
+The wheel bundles what rlogscan needs from openpilot v1.0, so nothing is compiled and no openpilot checkout is
+needed: a prebuilt reader, compiled against v1.0's cereal, and v1.0's opendbc (the DBCs and car ports, MIT, with its
+license), in `rlogscan/_vendor/`. The reader reads logs of any openpilot version.
+
+### With a fork or a newer openpilot
+
+Point rlogscan at the checkout, before the first decode: opendbc is imported once per process.
+
+```sh
+export OPENPILOT_ROOT=~/openpilot
+```
+
+```python
+import rlogscan
+rlogscan.set_openpilot("~/openpilot")
+```
+
+Its opendbc is then used instead of the bundled one, so a fork's DBC signals and car ports are there. Fields its
+cereal adds after v1.0 need `rlogscan build`, which rebuilds the reader against it in about 5 s (git and a C++17
+compiler). A wrong `OPENPILOT_ROOT` is an error, never a quiet fallback to the bundle.
 
 ## From a clone
 

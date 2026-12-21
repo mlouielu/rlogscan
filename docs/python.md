@@ -7,6 +7,14 @@ import os
 P = os.path.expanduser("~/ccs/segments/ffb6de6f9b0bfadf/0000000a--5aa760d83e/20/rlog.zst")
 ```
 
+Nothing to set up: the wheel bundles openpilot v1.0's opendbc. To decode with a fork's or a newer openpilot's, point
+rlogscan at its checkout first, before the first decode:
+
+```python
+import rlogscan
+rlogscan.set_openpilot("~/openpilot")   # as OPENPILOT_ROOT
+```
+
 ## A route
 
 `Route` takes a route in the device layout (`<route>--<n>/rlog.zst`) or the commaCarSegments one

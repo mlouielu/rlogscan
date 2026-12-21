@@ -11,6 +11,9 @@ For *using* rlogscan, see `skills/rlogscan/SKILL.md` and the README. This file i
     hash changes, and `rlogscan info` exits 1. The PyPI wheels include a prebuilt reader,
     compiled against an openpilot release (`--shipped`, by `.github/workflows/workflow.yml`), which warns only when
     its source changed.
+- `rlogscan/env.py`: which openpilot: a checkout (`OPENPILOT_ROOT`, `set_openpilot`, a parent directory), else what the
+  wheel bundles in `rlogscan/_vendor/`: openpilot v1.0's opendbc, copied by `rlogscan build --shipped` from the
+  checkout the prebuilt reader is compiled against. `_vendor/` is git-ignored and kept out of the sdist.
 - `rlogscan/reader.py`: `Log` (span, get, text, can), and `Frames`.
 - `rlogscan/decode.py`: DBC loading, cached by the sha256 of the text, and numpy decoding with opendbc's bit
   semantics. Also the checksum and counter checks.
