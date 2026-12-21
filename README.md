@@ -10,12 +10,82 @@ from the command line or Python.
 
 ```sh
 pip install rlogscan
+```
 
-# one public CX-5 segment, into ~/ccs
-rlogscan ccs download MAZDA_CX5_2022 --n 1 --root ~/ccs
+`check` downloads one public commaCarSegments segment of a car (`--n 1 --seed 0`, the same one every time) into
+`~/ccs`, decodes a CAN message through the car's own DBC, and checks it: rate, gaps, checksums, counters, and each
+signal's range and values.
 
-# its rate, gaps and each signal's values
-rlogscan check ccs:MAZDA_CX5_2022 --msg CRZ_CTRL --src 0 --no-download --root ~/ccs
+A Toyota RAV4's steering sensor:
+
+```sh
+rlogscan check ccs:TOYOTA_RAV4_TSS2 --msg STEER_TORQUE_SENSOR --src 0 --n 1 --seed 0 --root ~/ccs
+```
+
+```text
+**STEER_TORQUE_SENSOR** on TOYOTA_RAV4_TSS2: 1 of 1 segments, 3000 frames (src 0)
+
+checksum ok 100.00 %, counter continuous n/a
+
+rate src 0: 50.0 Hz, longest gap 0.022 s (`8e86b95c9ef75e95/00000098--68af7f1934/15`)
+
+| signal | min | max | changes in | values |
+|---|---|---|---|---|
+| STEER_TORQUE_EPS | -995 | 781 | 100.00 % | many |
+| STEER_TORQUE_DRIVER | -43 | 33 | 100.00 % | -43, -31, -30, -29, -28, -27, -26, -25, ... |
+| STEER_ANGLE | -4.1256 | 0.9168 | 100.00 % | many |
+| STEER_ANGLE_INITIALIZING | 0 | 0 | 0.00 % | 0 |
+| STEER_OVERRIDE | 0 | 0 | 0.00 % | 0 |
+| CHECKSUM | 0 | 255 | 100.00 % | many |
+
+DBC toyota_nodsu_pt_generated (29ee5c92017b), opendbc 66b4002800e3, 1 segments
+```
+
+A Tesla Model 3's speed:
+
+```sh
+rlogscan check ccs:TESLA_MODEL_3 --msg DI_speed --src 0 --n 1 --seed 0 --root ~/ccs
+```
+
+```text
+**DI_speed** on TESLA_MODEL_3: 1 of 1 segments, 3000 frames (src 0)
+
+checksum ok 100.00 %, counter continuous 100.00 %
+
+rate src 0: 50.0 Hz, longest gap 0.031 s (`56ea5385020f367a/000000a5--647c7d2e45/12`)
+
+| signal | min | max | changes in | values |
+|---|---|---|---|---|
+| DI_uiSpeedUnits | 0 | 0 | 0.00 % | 0 |
+| DI_uiSpeed | 15 | 38 | 100.00 % | 15, 16, 17, 18, 19, 20, 21, 22, ... |
+| DI_vehicleSpeed | 23.68 | 61.12 | 100.00 % | many |
+| DI_speedCounter | 0 | 15 | 100.00 % | 0, 1, 2, 3, 4, 5, 6, 7, ... |
+| DI_speedChecksum | 0 | 255 | 100.00 % | many |
+
+DBC tesla_model3_party (efc12ca7d0d9), opendbc 66b4002800e3, 1 segments
+```
+
+A Mazda CX-5's engine data:
+
+```sh
+rlogscan check ccs:MAZDA_CX5_2022 --msg ENGINE_DATA --src 0 --n 1 --seed 0 --root ~/ccs
+```
+
+```text
+**ENGINE_DATA** on MAZDA_CX5_2022: 1 of 1 segments, 5998 frames (src 0)
+
+checksum ok n/a, counter continuous n/a
+
+rate src 0: 100.0 Hz, longest gap 0.021 s (`79fa7249f986c2bd/00000011--0975939e0a/9`)
+
+| signal | min | max | changes in | values |
+|---|---|---|---|---|
+| CHKSUM | 0 | 255 | 100.00 % | many |
+| RPM | 2324.75 | 2416.75 | 100.00 % | 2324.75, 2326.75, 2328.75, 2330.75, 2332.75, 2334.75, 2336.75, 2338.75, ... |
+| SPEED | 113.45 | 117.4 | 100.00 % | many |
+| PEDAL_GAS | 0 | 0 | 0.00 % | 0 |
+
+DBC mazda_2017 (52d591be2ea6), opendbc 66b4002800e3, 1 segments
 ```
 
 ## Install
