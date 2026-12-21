@@ -28,7 +28,7 @@ from pathlib import Path
 import numpy as np
 
 from rlogscan.dbcs import Selection, Source, car_params, select
-from rlogscan.decode import decode, find_message, parse_dbc
+from rlogscan.decode import bits_dbc, decode, find_message, parse_dbc, raw
 from rlogscan.reader import BUILT_CEREAL_HASH, Frames, Log
 from rlogscan.table import Table
 
@@ -126,6 +126,21 @@ def _label(message: str | int) -> str:
   return hex(message) if isinstance(message, int) else repr(message)
 
 
+def _stack(parts) -> dict[str, np.ndarray]:
+  """(segment, src, columns) parts as one table's columns: t, segment, src, the rest, and _row"""
+  names = list(parts[0][2])
+  cols: dict[str, list] = {k: [] for k in ["t", "segment", "src", *names[1:]]}
+  for i, s, c in parts:
+    n = len(c["t"])
+    cols["segment"].append(np.full(n, i))
+    cols["src"].append(np.full(n, s, np.uint8))
+    for k in names:
+      cols[k].append(c[k])
+  out = {k: np.concatenate(v) for k, v in cols.items()}
+  out["_row"] = np.arange(len(out["t"]))
+  return out
+
+
 def _definition(m) -> tuple:
   """what decoding a message depends on: its address, size, and every signal's layout"""
   return m.address, m.size, tuple(sorted((s.name, s.start_bit, s.size, s.is_little_endian, s.is_signed, s.factor,
@@ -204,16 +219,7 @@ class Route:
     parts = [(i, s, source, m.name, decode(self.segments[i].frames, d, m.name, s))
              for i, s, source, d, m in found if first[(i, s)] == source]
 
-    names = list(parts[0][4])
-    cols: dict[str, list] = {k: [] for k in ["t", "segment", "src", *names[1:]]}
-    for i, s, _, _, c in parts:
-      n = len(c["t"])
-      cols["segment"].append(np.full(n, i))
-      cols["src"].append(np.full(n, s, np.uint8))
-      for k in names:
-        cols[k].append(c[k])
-    out = {k: np.concatenate(v) for k, v in cols.items()}
-    out["_row"] = np.arange(len(out["t"]))
+    out = _stack([(i, s, c) for i, s, _, _, c in parts])
     used = {asdict(source)["sha256"]: asdict(source) for _, _, source, _, _ in parts}
     sels = [seg.selection for seg in self.segments]
     meta = self._meta(message=parts[0][3], dbc=list(used.values()), also_defined_in=also,
@@ -222,6 +228,33 @@ class Route:
                       flags=sorted({x.flags for x in sels if x.flags is not None}),
                       opendbc_commit=sels[0].opendbc_commit)
     return Table(out, meta)
+
+  def raw(self, address: int, src: int | None = None) -> Table:
+    """every frame at the address over the route as it is, with no DBC: t, segment, src, length, data (its bytes in
+    hex, the first 8), and _row. Only src's frames when given"""
+    return self._undecoded(address, src, lambda frames, s: raw(frames, address, s))
+
+  def bits(self, address: int, specs: dict[str, str], src: int | None = None) -> Table:
+    """ad hoc signals at the address over the route, with no DBC: specs is {name: "START|SIZE@ORDER+"} in DBC notation,
+    with an optional "(FACTOR,OFFSET)", decoded as opendbc decodes a DBC's signals (decode.bits_dbc). t, segment, src,
+    a column per signal, and _row"""
+    dbc = bits_dbc(address, specs)
+    return self._undecoded(address, src, lambda frames, s: decode(frames, dbc, address, s))
+
+  def _undecoded(self, address: int, src: int | None, read) -> Table:
+    """read(frames, src) of every segment's frames at the address, on src or on every src it is on, as a Table"""
+    if not isinstance(address, int):
+      raise TypeError(f"raw frames and ad hoc bits are by address, not a name: give 0x... for {address!r}")
+    self.load()
+    parts = []
+    for i, seg in enumerate(self.segments):
+      f = seg.frames
+      srcs = [src] if src is not None else np.unique(f.src[f.address == address]).tolist()
+      parts += [(i, s, read(f, s)) for s in srcs]
+    if not parts:
+      raise KeyError(f"no frames at {_label(address)}" + (f" on src {src}" if src is not None else ""))
+    meta = self._meta(message=_label(address), dbc=[], segment_starts=[seg.start for seg in self.segments])
+    return Table(_stack(parts), meta)
 
   def event(self, event: str, fields, path=(), rows_per_event=1) -> Table:
     """an openpilot event's fields over the route: t, segment, a column per field, and _row. fields and path as
