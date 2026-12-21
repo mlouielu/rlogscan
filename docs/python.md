@@ -129,6 +129,21 @@ array([[176.,   1.],
 
 A nested field is a path: `log.get("carControl", ["torque"], path=["actuators"])`.
 
+A message no DBC defines, by address: its bytes, or ad hoc signals in DBC notation (`Route` has the same, `r.raw` and
+`r.bits`, as Tables):
+
+```python
+from rlogscan.decode import bits_dbc, raw
+
+raw(log.can(), 0x21D, 2)["data"][:2]
+decode(log.can(), bits_dbc(0x21D, {"B0": "7|8@0+", "B1": "15|8@0+"}), 0x21D, 2)["B1"][:2]
+```
+
+```text
+array(['7f3fff10502affff', '7f3fff10502affff'], dtype=object)
+array([63., 63.])
+```
+
 A message decoded through a DBC, every frame at once:
 
 ```python
