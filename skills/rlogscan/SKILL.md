@@ -46,7 +46,7 @@ traps.
 | What CCS holds for a car, before or after downloading | `rlogscan ccs list cx5`, `rlogscan ccs show PLATFORM\|DONGLE[/ROUTE[/SEG]] [--routes] [--size]` |
 | Fetch CCS segments, or list them for `--segment` | `rlogscan ccs download NAME [--n N --seed S]`, `rlogscan ccs segments NAME [--present\|--missing] [--path]` |
 | An openpilot event (carState, controlsState, ...) | `rlogscan dump TARGET --event carState --field vEgo` |
-| A message no DBC defines, or bits no signal covers | `rlogscan dump TARGET --msg 0x21d --raw` (bytes in hex), or `--bits B1=15\|8@0+` (DBC notation, on dump and runs); Python `Route.raw`, `Route.bits` |
+| A message no DBC defines, or bits no signal covers | `rlogscan dump TARGET --msg 0x21d --raw` (bytes in hex), or `--bits 'B1=15\|8@0+'` (DBC notation, on dump and runs); Python `Route.raw`, `Route.bits` |
 | Logic the CLI can't express | Python: `CarSegments(...).map(fn)` |
 
 TARGET is any of these:
@@ -62,7 +62,8 @@ TARGET is any of these:
   `"(SPEED > 5) & (ACC_ACTIVE == 0)"`. `and` and `or` fail. `np` is available.
 - **--raw and --bits** read by address (`--msg 0x21d`), never a name, and only a frame's first 8 bytes. They work
   on dump and runs, not check or compare, and `--dbc` and `--field` don't apply to them. `--bits` is DBC notation:
-  `START|SIZE@ORDER+`, ORDER 1 Intel or 0 Motorola, `-` for signed, optional `(FACTOR,OFFSET)`.
+  `START|SIZE@ORDER+`, ORDER 1 Intel or 0 Motorola, `-` for signed, optional `(FACTOR,OFFSET)`. Quote it in the
+  shell, `--bits 'B1=15|8@0+'`: unquoted, `|` is a pipe.
 - **The same address defined differently in two DBCs** (Mazda's 0x361) is an error until you pick one with a
   bare `--dbc mazda_radar`. A bare name picks among the selected DBCs: where the port selects no radar DBC (upstream
   opendbc's Mazda), add it by bus first, `--dbc 0=mazda_2017 --dbc 0=mazda_radar`.
