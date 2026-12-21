@@ -66,6 +66,8 @@ TARGET is any of these:
   still come from carParams. The role names are the port's (pt, radar, ...).
   - With no carParams (a lone short segment), override by bus: `--dbc 0=mazda_2017`.
   - Edited DBCs are re-read; nothing is cached by name.
+  - In Python, `dbc=` also takes DBC text, or a dict of messages: `{"MSG": {"address": 0x21D, "signals": {"N":
+    "15|8@0+"}}}`, no file needed.
 - **--with:**
   - The joined message must be on one src (`@2`), and you must name its signals. A name that clashes needs a
     prefix: `cam=CAM_LANEINFO@2:LINE_VISIBLE` gives the column `cam_LINE_VISIBLE`.
