@@ -82,13 +82,14 @@ ffb6de6f9b0bfadf/0000000a--5aa760d83e/20,8690.948028,2,8,7f3fff10502affff
 ...
 ```
 
-`--bits NAME=START|SIZE@ORDER+` reads an ad hoc signal in DBC notation: ORDER 1 for Intel (little-endian), 0 for
-Motorola, `-` for signed, and an optional `(FACTOR,OFFSET)`. It is decoded as opendbc decodes a DBC's signals, so it
-works with `--where`, `--with` and `runs` as any signal does. The camera's 0x21D (undefined in `mazda_2017`) while a
-car is close ahead:
+`--bits 'NAME=START|SIZE@ORDER+'` reads an ad hoc signal in DBC notation: ORDER 1 for Intel (little-endian), 0 for
+Motorola, `-` for signed, and an optional `(FACTOR,OFFSET)`. Quote it: to the shell, `|` is a pipe. It is decoded as
+opendbc decodes a DBC's signals, so it works with `--where`, `--with` and `runs` as any signal does. The camera's
+0x21D (undefined in `mazda_2017`) while a car is close ahead:
 
 ```sh
-rlogscan dump $R --msg 0x21d --src 2 --bits B0=7|8@0+ --bits B1=15|8@0+ --bits B2=23|8@0+ --where "B0 != 127"
+rlogscan dump $R --msg 0x21d --src 2 --bits 'B0=7|8@0+' --bits 'B1=15|8@0+' --bits 'B2=23|8@0+' \
+  --where "B0 != 127"
 ```
 
 ```text
