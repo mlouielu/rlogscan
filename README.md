@@ -13,31 +13,35 @@ pip install rlogscan
 ```
 
 Each command downloads one public commaCarSegments segment of a car (`--n 1 --seed 0`, the same one every time)
-into `~/ccs` and decodes a CAN message through the car's own DBC. `dump` prints its rows as CSV.
+into `~/ccs` and reads a CAN message: through the car's own DBC, or as bits you define. `dump` prints its rows as
+CSV.
 
-One signal, a Toyota RAV4's steering angle:
+Two signals, a Toyota RAV4's steering angle and the driver's torque on the wheel:
 
 ```
 rlogscan dump ccs:TOYOTA_RAV4_TSS2 --msg STEER_TORQUE_SENSOR --src 0 \
-  --field STEER_ANGLE --n 1 --seed 0 --root ~/ccs | head -4
-
-segment,t,src,STEER_ANGLE
-8e86b95c9ef75e95/00000098--68af7f1934/15,927.6970597,0,-2.292
-8e86b95c9ef75e95/00000098--68af7f1934/15,927.7172822,0,-2.292
-8e86b95c9ef75e95/00000098--68af7f1934/15,927.7373753,0,-2.292
-```
-
-Two signals, a Tesla Model 3's speed and the speed its screen shows:
-
-```
-rlogscan dump ccs:TESLA_MODEL_3 --msg DI_speed --src 0 \
-  --field DI_vehicleSpeed --field DI_uiSpeed \
+  --field STEER_ANGLE --field STEER_TORQUE_DRIVER \
   --n 1 --seed 0 --root ~/ccs | head -4
 
-segment,t,src,DI_vehicleSpeed,DI_uiSpeed
-56ea5385020f367a/000000a5--647c7d2e45/12,31748.51306,0,41.52,26
-56ea5385020f367a/000000a5--647c7d2e45/12,31748.52293,0,41.52,26
-56ea5385020f367a/000000a5--647c7d2e45/12,31748.55203,0,41.52,26
+segment,t,src,STEER_ANGLE,STEER_TORQUE_DRIVER
+8e86b95c9ef75e95/00000098--68af7f1934/15,927.6970597,0,-2.292,14
+8e86b95c9ef75e95/00000098--68af7f1934/15,927.7172822,0,-2.292,14
+8e86b95c9ef75e95/00000098--68af7f1934/15,927.7373753,0,-2.292,16
+```
+
+Bits of your own, no DBC needed: a Tesla Model 3's speed message, 0x257, read with `--bits` in DBC notation (start bit
+12, 12 bits, Intel, scaled by 0.08 and offset by -40; then a 4-bit counter). It reads what the DBC's `DI_vehicleSpeed`
+and `DI_speedCounter` do:
+
+```
+rlogscan dump ccs:TESLA_MODEL_3 --msg 0x257 --src 0 \
+  --bits 'SPEED=12|12@1+ (0.08,-40)' --bits 'COUNTER=8|4@1+' \
+  --n 1 --seed 0 --root ~/ccs | head -4
+
+segment,t,src,SPEED,COUNTER
+56ea5385020f367a/000000a5--647c7d2e45/12,31748.51306,0,41.52,13
+56ea5385020f367a/000000a5--647c7d2e45/12,31748.52293,0,41.52,14
+56ea5385020f367a/000000a5--647c7d2e45/12,31748.55203,0,41.52,15
 ```
 
 Every signal, summarised by `check`: a Mazda CX-5's four wheel speeds, with the message's rate, gaps, checksums,
