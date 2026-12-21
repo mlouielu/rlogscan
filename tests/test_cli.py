@@ -383,6 +383,40 @@ def test_options_that_do_not_apply_fail(route_dir, args, error):
   assert error in run(args[0], route_dir, *args[1:], code=2).output
 
 
+def test_raw_and_bits_read_an_address_without_a_dbc(route_dir):
+  """frames no DBC defines (the camera's 0x21D on a Mazda): their bytes, and ad hoc signals over them, as the Python
+  API gives them; runs over the signals too"""
+  mazda = ccs.local_path(MAZDA)
+  r = Route([mazda])
+  out = rows(run("dump", mazda, "--msg", "0x21d", "--src", 2, "--raw"))
+  tab = r.raw(0x21D, 2)
+  assert list(out[0]) == ["segment", "t", "src", "length", "data"] and len(out) == len(tab) > 0
+  assert [x["data"] for x in out] == tab["data"].tolist()
+  out = rows(run("dump", mazda, "--msg", "0x21d", "--src", 2, "--bits", "B0=7|8@0+", "--bits", "W=7|16@0+"))
+  tab = r.bits(0x21D, {"B0": "7|8@0+", "W": "7|16@0+"}, 2)
+  assert list(out[0]) == ["segment", "t", "src", "B0", "W"]
+  np.testing.assert_array_equal([float(x["W"]) for x in out], tab["W"])
+  raws = rows(run("dump", mazda, "--msg", "0x21d", "--src", 2, "--raw"))
+  assert all(int(x["data"][:2], 16) == int(float(y["B0"])) for x, y in zip(raws, out, strict=True))  # byte 0
+  stretches = rows(run("runs", mazda, "--msg", "0x21d", "--src", 2, "--bits", "B0=7|8@0+", "--where", "B0 != 127"))
+  assert len(stretches) == len(tab.where("B0 != 127").runs())
+
+
+@pytest.mark.parametrize("args, error", [
+  (["--msg", "CRZ_INFO", "--raw"], "read a message by address"),
+  (["--msg", "0x21d", "--raw", "--bits", "B0=7|8@0+"], "--raw or --bits, not both"),
+  (["--msg", "0x21d", "--bits", "B0"], "give NAME=START|SIZE@ORDER+"),
+  (["--msg", "0x21d", "--bits", "B0=70|8@0+"], "reaches past byte 7"),
+  (["--msg", "0x21d", "--raw", "--dbc", "0=mazda_2017"], "--dbc doesn't apply"),
+  (["--msg", "0x21d", "--raw", "--field", "X"], "--bits names its own"),
+  (["--event", "carState", "--raw"], "are for --msg, not --event"),
+  (["--msg", "0x7ff", "--raw"], "no frames at 0x7ff"),
+])
+def test_raw_and_bits_errors(route_dir, args, error):
+  result = CliRunner().invoke(main, ["dump", str(ccs.local_path(MAZDA)), *args])
+  assert result.exit_code != 0 and error in result.output, result.output
+
+
 def test_warnings_are_one_line(tmp_path):
   dbc = tmp_path / "cli_layout.dbc"
   dbc.write_text('BO_ 100 SHORT: 2 XXX\n SG_ OVER : 15|16@0+ (1,0) [0|65535] "" XXX\n')

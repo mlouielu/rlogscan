@@ -115,6 +115,41 @@ def find_message(dbc, message: str | int):
   return msg
 
 
+# an ad hoc signal in DBC notation: START|SIZE@ORDER SIGN, ORDER 1 Intel (little-endian) or 0 Motorola, and an
+# optional (FACTOR,OFFSET)
+BITS = re.compile(r"(\d+)\|(\d+)@([01])([+-])(?:\s*\(\s*([^,()\s]+)\s*,\s*([^,()\s]+)\s*\))?")
+
+
+def bits_dbc(address: int, specs: dict[str, str]):
+  """a DBC of one message at address, BITS, whose signals are specs, {name: "START|SIZE@ORDER+"} in DBC notation with
+  an optional "(FACTOR,OFFSET)", parsed by opendbc: decode reads them as it reads any DBC's. ValueError for a spec that
+  isn't one, or reaches past byte 7 (Log.can keeps a frame's first 8 bytes)"""
+  lines = [f"BO_ {address} BITS: 8 XXX"]
+  for name, spec in specs.items():
+    m = BITS.fullmatch(spec.strip())
+    if not re.fullmatch(r"\w+", name) or m is None:  # a DBC signal name: letters, digits, _
+      raise ValueError(f"{name}={spec}: give NAME=START|SIZE@ORDER+ (ORDER 1 Intel, 0 Motorola; + or - for the sign), "
+                       "optionally (FACTOR,OFFSET), e.g. B1=15|8@0+")
+    start, size, order, sign, factor, offset = m.groups()
+    lines.append(f' SG_ {name} : {start}|{size}@{order}{sign} ({factor or 1},{offset or 0}) [0|0] "" XXX')
+  dbc = _dbc_module().DBC.__wrapped__.__new__(_dbc_module().DBC.__wrapped__)
+  dbc._parse_content("bits", "\n".join(lines) + "\n")
+  for sig in dbc.addr_to_msg[address].sigs.values():
+    if max(sig.msb, sig.lsb) // 8 > 7:
+      raise ValueError(f"{sig.name}={specs[sig.name]} reaches past byte 7: only a frame's first 8 bytes are read")
+  return dbc
+
+
+def raw(frames: Frames, address: int, src: int) -> dict[str, np.ndarray]:
+  """every frame at address on src as it is, no DBC: {"t", "length", "data"}, data its bytes in hex (the first 8,
+  as Log.can keeps them)"""
+  sel = (frames.src == src) & (frames.address == address)
+  dat, length = frames.dat[sel], frames.length[sel]
+  data = [int(d).to_bytes(8, "little")[:min(int(n), 8)].hex()
+          for d, n in zip(dat.tolist(), length.tolist(), strict=True)]
+  return {"t": frames.t[sel], "length": length.astype(np.int64), "data": np.array(data, dtype=object)}
+
+
 def raw_values(sig, dat: np.ndarray, length: np.ndarray) -> np.ndarray:
   """the signal's integer values, sign-extended, as opendbc's Signal.get_raw_value: 0 when the frame ends before the
   signal's most significant byte, missing bytes after it read as zeros"""
