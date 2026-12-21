@@ -4,7 +4,7 @@
   rlogscan build [--gen-cereal] [--cxx clang++]   the reader, against that checkout: after cereal or csrc/ changes
   rlogscan dump    TARGET --msg CRZ_INFO [--src 0] [--where "STOPPING == 1"] [--field ACCEL_CMD ...]
   rlogscan dump    TARGET --event carState --field vEgo --field aEgo
-  rlogscan dump    TARGET --msg 0x21d --src 2 --raw                 # bytes in hex, no DBC; or --bits B1=15|8@0+
+  rlogscan dump    TARGET --msg 0x21d --src 2 --raw                 # bytes in hex, no DBC; or --bits 'B1=15|8@0+'
   rlogscan runs    TARGET --msg CRZ_INFO --where "STOPPING == 1"
   rlogscan check   TARGET --msg CRZ_INFO [--src 0]
   rlogscan check   TARGET --msg CRZ_CTRL --src 0 --with CAM_LANEINFO@2:LAS_FAULT --max-age 0.6 --where "LAS_FAULT == 1"
@@ -253,7 +253,7 @@ def parse_bits(specs) -> dict[str, str]:
   for spec in specs:
     name, eq, bits = spec.partition("=")
     if not eq or not name or name in out:
-      raise click.BadParameter(f"{spec!r}: give NAME=START|SIZE@ORDER+, each NAME once, e.g. B1=15|8@0+",
+      raise click.BadParameter(f"{spec!r}: give NAME=START|SIZE@ORDER+, each NAME once, e.g. 'B1=15|8@0+', quoted",
                                param_hint="--bits")
     out[name] = bits
   return out
@@ -368,7 +368,7 @@ def _own(tab) -> list[str]:
 @click.option("--raw", is_flag=True, help="with --msg ADDRESS: each frame's bytes in hex (the first 8), no DBC")
 @click.option("--bits", multiple=True,
               help="repeatable, with --msg ADDRESS: NAME=START|SIZE@ORDER+ [(FACTOR,OFFSET)], an ad hoc signal in DBC "
-                   "notation (ORDER 1 Intel, 0 Motorola; - for signed), no DBC needed, e.g. B1=15|8@0+")
+                   "notation (ORDER 1 Intel, 0 Motorola; - for signed), no DBC needed, e.g. 'B1=15|8@0+', quoted")
 @with_options
 @click.option("--where", help='keep the rows where this holds, e.g. "(SPEED > 5) & (ACC_ACTIVE == 0)"')
 @click.option("--out", type=click.Path(dir_okay=False), help="the CSV file, else stdout")
@@ -404,7 +404,7 @@ def dump(target, root, n, seed, segments, download, src, dbc_specs, msg, event, 
 @click.option("--raw", is_flag=True, help="with --msg ADDRESS: each frame's bytes in hex (the first 8), no DBC")
 @click.option("--bits", multiple=True,
               help="repeatable, with --msg ADDRESS: NAME=START|SIZE@ORDER+ [(FACTOR,OFFSET)], an ad hoc signal in DBC "
-                   "notation (ORDER 1 Intel, 0 Motorola; - for signed), no DBC needed, e.g. B1=15|8@0+")
+                   "notation (ORDER 1 Intel, 0 Motorola; - for signed), no DBC needed, e.g. 'B1=15|8@0+', quoted")
 @with_options
 @click.option("--where", required=True, help='the condition, e.g. "STOPPING == 1"')
 @click.option("--out", type=click.Path(dir_okay=False), help="the CSV file, else stdout")

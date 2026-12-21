@@ -86,7 +86,7 @@ def _dict_dbc(messages: dict) -> str:
       m = BITS.fullmatch(str(spec).strip())
       if not re.fullmatch(r"\w+", name) or m is None:  # a DBC signal name: letters, digits, _
         raise ValueError(f"{msg}.{name}={spec}: give NAME=START|SIZE@ORDER+ (ORDER 1 Intel, 0 Motorola; + or - for "
-                         "the sign), optionally (FACTOR,OFFSET), e.g. B1=15|8@0+")
+                         "the sign), optionally (FACTOR,OFFSET), e.g. 'B1=15|8@0+'")
       start, size, order, sign, factor, offset = m.groups()
       lines.append(f' SG_ {name} : {start}|{size}@{order}{sign} ({factor or 1},{offset or 0}) [0|0] "" XXX')
   for msg, d in messages.items():
