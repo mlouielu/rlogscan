@@ -7,7 +7,17 @@ import numpy as np
 import pytest
 
 from rlogscan import env
-from rlogscan.decode import DBCLayoutWarning, _checksums_ok, decode, layout_problems, load_dbc, raw_values, value_names
+from rlogscan.decode import (
+  DBCLayoutWarning,
+  _checksums_ok,
+  bits_dbc,
+  decode,
+  layout_problems,
+  load_dbc,
+  raw,
+  raw_values,
+  value_names,
+)
 from rlogscan.reader import Frames, Log
 
 DBCS = ["mazda_2017", "mazda_radar", "toyota_nodsu_pt_generated", "toyota_tss2_adas"]
@@ -242,3 +252,58 @@ def test_value_names_keep_names_of_several_words():
   names = value_names("mazda_2017")
   assert names[(540, "RADAR_HAS_LEAD")] == {0: "NO LEAD", 1: "HAS LEAD"}
   assert names[(540, "RADAR_LEAD_RELATIVE_DISTANCE")][1] == "FARTHEST"
+
+
+def spec(sig) -> str:
+  """a DBC signal's definition in --bits notation"""
+  sign = "-" if sig.is_signed else "+"
+  return f"{sig.start_bit}|{sig.size}@{int(sig.is_little_endian)}{sign} ({sig.factor!r},{sig.offset!r})"
+
+
+def test_bits_read_as_the_dbcs_own_signals(segment, log):
+  """every signal of the car's DBCs, given as --bits from its own definition (Motorola and Intel, signed, scaled):
+  the same values as through the DBC"""
+  f = log.can()
+  compared = 0
+  for dbc_name in platform_dbcs(segment.platform):
+    dbc = load_dbc(dbc_name)
+    for src in np.unique(f.src).tolist():
+      present = set(np.unique(f.address[f.src == src]).tolist())
+      for address, msg in dbc.msgs.items():
+        sigs = {n: s for n, s in msg.sigs.items() if max(s.msb, s.lsb) // 8 <= 7}
+        if address not in present or not sigs:
+          continue
+        got = decode(f, bits_dbc(address, {n: spec(s) for n, s in sigs.items()}), address, src)
+        want = decode(f, dbc, address, src)
+        for n in sigs:
+          np.testing.assert_array_equal(got[n], want[n], err_msg=f"{dbc_name} {msg.name}.{n} on src {src}")
+        compared += len(sigs)
+  assert compared > 100
+
+
+def test_bits_intel_signed_and_scaled_on_known_bytes():
+  f = frames(0x10, [int.from_bytes(bytes([0x34, 0x12, 0xFF, 0x80, 0, 0, 0, 0x01]), "little")], [8])
+  c = decode(f, bits_dbc(0x10, {"W": "0|16@1+", "S": "16|8@1-", "K": "24|8@1+ (0.5,-10)", "B": "63|1@1+",
+                                "M": "7|16@0+"}), 0x10, 0)
+  assert (c["W"][0], c["S"][0], c["K"][0], c["B"][0], c["M"][0]) == (0x1234, -1, 0x80 * 0.5 - 10, 0, 0x3412)
+
+
+@pytest.mark.parametrize("specs, error", [
+  ({"X": "7|8"}, "give NAME=START|SIZE@ORDER+"),
+  ({"X": "7|8@2+"}, "give NAME=START|SIZE@ORDER+"),
+  ({"X-Y": "7|8@0+"}, "give NAME=START|SIZE@ORDER+"),
+  ({"X": "70|8@0+"}, "reaches past byte 7"),
+])
+def test_bad_bits_fail(specs, error):
+  with pytest.raises(ValueError, match=error):
+    bits_dbc(0x10, specs)
+
+
+def test_raw_is_each_frames_bytes(log):
+  f = log.can()
+  address, src = int(f.address[0]), int(f.src[0])
+  r = raw(f, address, src)
+  sel = (f.address == address) & (f.src == src)
+  want = [int(d).to_bytes(8, "little")[:n].hex()
+          for d, n in zip(f.dat[sel].tolist(), f.length[sel].tolist(), strict=True)]
+  assert r["data"].tolist() == want and r["length"].tolist() == f.length[sel].tolist() and len(r["t"]) == sel.sum()

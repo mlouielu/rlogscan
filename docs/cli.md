@@ -67,6 +67,40 @@ ffb6de6f9b0bfadf/0000000a--5aa760d83e/20,8691.068202,275,1
 Without `--src`, a message comes from every bus it's on. src 128 + n is a frame openpilot sent on bus n. `--out
 file.csv` writes to a file.
 
+## Read frames no DBC defines: `--raw` and `--bits`
+
+A message by address, with no DBC. `--raw` gives each frame's bytes in hex:
+
+```sh
+rlogscan dump $R --msg 0x21d --src 2 --raw
+```
+
+```text
+segment,t,src,length,data
+ffb6de6f9b0bfadf/0000000a--5aa760d83e/20,8690.928341,2,8,7f3fff10502affff
+ffb6de6f9b0bfadf/0000000a--5aa760d83e/20,8690.948028,2,8,7f3fff10502affff
+...
+```
+
+`--bits NAME=START|SIZE@ORDER+` reads an ad hoc signal in DBC notation: ORDER 1 for Intel (little-endian), 0 for
+Motorola, `-` for signed, and an optional `(FACTOR,OFFSET)`. It is decoded as opendbc decodes a DBC's signals, so it
+works with `--where`, `--with` and `runs` as any signal does. The camera's 0x21D (undefined in `mazda_2017`) while a
+car is close ahead:
+
+```sh
+rlogscan dump $R --msg 0x21d --src 2 --bits B0=7|8@0+ --bits B1=15|8@0+ --bits B2=23|8@0+ --where "B0 != 127"
+```
+
+```text
+segment,t,src,B0,B1,B2
+ffb6de6f9b0bfadf/0000000a--5aa760d83e/20,8705.128495,2,82,18,75
+ffb6de6f9b0bfadf/0000000a--5aa760d83e/20,8705.149124,2,82,18,75
+...
+```
+
+All three bytes carry one number, n = 18: byte 0 is 0x40 + n, byte 1 is n, byte 2 is 4n + 3. Only a frame's first 8
+bytes are read. To keep a definition, write it into a DBC and pass that with `--dbc`.
+
 ## Keep only some rows: `--where`
 
 ```sh

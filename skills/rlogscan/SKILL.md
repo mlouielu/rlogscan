@@ -42,6 +42,7 @@ traps.
 | What CCS holds for a car, before or after downloading | `rlogscan ccs list cx5`, `rlogscan ccs show PLATFORM\|DONGLE[/ROUTE[/SEG]] [--routes] [--size]` |
 | Fetch CCS segments, or list them for `--segment` | `rlogscan ccs download NAME [--n N --seed S]`, `rlogscan ccs segments NAME [--present\|--missing] [--path]` |
 | An openpilot event (carState, controlsState, ...) | `rlogscan dump TARGET --event carState --field vEgo` |
+| A message no DBC defines, or bits no signal covers | `rlogscan dump TARGET --msg 0x21d --raw` (bytes in hex), or `--bits B1=15\|8@0+` (DBC notation, on dump and runs); Python `Route.raw`, `Route.bits` |
 | Logic the CLI can't express | Python: `CarSegments(...).map(fn)` |
 
 TARGET is any of these:

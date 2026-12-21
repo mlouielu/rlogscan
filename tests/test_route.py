@@ -198,3 +198,13 @@ def test_event(route):
 
 def concat_dicts(dicts):
   return {k: np.concatenate([d[k] for d in dicts]) for k in dicts[0]}
+
+
+def test_raw_and_bits_are_by_address_and_need_frames():
+  r = Route([ccs.fetch(MAZDA)])
+  with pytest.raises(TypeError, match="by address, not a name"):
+    r.raw("CAM_TSR_OBJECT")
+  with pytest.raises(KeyError, match="no frames at 0x7ff"):
+    r.bits(0x7FF, {"B0": "7|8@0+"})
+  tab = r.bits(0x21D, {"B0": "7|8@0+"})  # every src it is on: the camera's, and openpilot's echo of it
+  assert set(np.unique(tab["src"]).tolist()) == {2, 128} and tab.meta["message"] == "0x21d" and tab.meta["dbc"] == []

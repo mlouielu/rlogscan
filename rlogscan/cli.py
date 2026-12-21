@@ -4,6 +4,7 @@
   rlogscan build [--gen-cereal] [--cxx clang++]   the reader, against that checkout: after cereal or csrc/ changes
   rlogscan dump    TARGET --msg CRZ_INFO [--src 0] [--where "STOPPING == 1"] [--field ACCEL_CMD ...]
   rlogscan dump    TARGET --event carState --field vEgo --field aEgo
+  rlogscan dump    TARGET --msg 0x21d --src 2 --raw                 # bytes in hex, no DBC; or --bits B1=15|8@0+
   rlogscan runs    TARGET --msg CRZ_INFO --where "STOPPING == 1"
   rlogscan check   TARGET --msg CRZ_INFO [--src 0]
   rlogscan check   TARGET --msg CRZ_CTRL --src 0 --with CAM_LANEINFO@2:LAS_FAULT --max-age 0.6 --where "LAS_FAULT == 1"
@@ -246,11 +247,46 @@ def _one_pick(picks) -> str | None:
   return picks[0] if picks else None
 
 
-def _query(msg, event, fields, path, src, pick, picks_columns: bool):
+def parse_bits(specs) -> dict[str, str]:
+  """--bits NAME=START|SIZE@ORDER+[(FACTOR,OFFSET)], repeatable: {name: spec}, in the order given"""
+  out = {}
+  for spec in specs:
+    name, eq, bits = spec.partition("=")
+    if not eq or not name or name in out:
+      raise click.BadParameter(f"{spec!r}: give NAME=START|SIZE@ORDER+, each NAME once, e.g. B1=15|8@0+",
+                               param_hint="--bits")
+    out[name] = bits
+  return out
+
+
+def _undecoded(msg, event, fields, src, pick, dbc_given, raw, bits):
+  """the query of --raw or --bits: a message's frames by address, read without a DBC"""
+  if raw and bits:
+    raise click.UsageError("--raw or --bits, not both")
+  if event is not None:
+    raise click.UsageError("--raw and --bits are for --msg, not --event")
+  if fields:
+    raise click.UsageError("--field picks a DBC's signals; --bits names its own")
+  if dbc_given or pick is not None:
+    raise click.UsageError("--raw and --bits read no DBC: --dbc doesn't apply")
+  message = parse_message(msg) if msg is not None else None
+  if not isinstance(message, int):
+    raise click.UsageError("--raw and --bits read a message by address, e.g. --msg 0x21d")
+  if raw:
+    return (lambda r: r.raw(message, src)), None
+  specs = parse_bits(bits)
+  from rlogscan.decode import bits_dbc
+  bits_dbc(message, specs)  # a bad spec, before any segment is read
+  return (lambda r: r.bits(message, specs, src)), None
+
+
+def _query(msg, event, fields, path, src, pick, picks_columns: bool, raw=False, bits=(), dbc_given=False):
   """the per-route query, a message or an event's fields, and the columns --field picks of a message's (when the
   command picks columns). An option that doesn't apply to the query is an error, never silently ignored"""
   if (msg is None) == (event is None):
     raise click.UsageError("give --msg or --event")
+  if raw or bits:
+    return _undecoded(msg, event, fields, src, pick, dbc_given, raw, bits)
   if event is not None:
     if not fields:
       raise click.UsageError("--event needs --field")
@@ -329,15 +365,20 @@ def _own(tab) -> list[str]:
 @click.option("--field", "fields", multiple=True,
               help="repeatable: with --msg, only these signals; with --event, its fields (name, name[i], name[len])")
 @click.option("--path", help="for --event: '*' for every element of a list event, or steps a/b[1]")
+@click.option("--raw", is_flag=True, help="with --msg ADDRESS: each frame's bytes in hex (the first 8), no DBC")
+@click.option("--bits", multiple=True,
+              help="repeatable, with --msg ADDRESS: NAME=START|SIZE@ORDER+ [(FACTOR,OFFSET)], an ad hoc signal in DBC "
+                   "notation (ORDER 1 Intel, 0 Motorola; - for signed), no DBC needed, e.g. B1=15|8@0+")
 @with_options
 @click.option("--where", help='keep the rows where this holds, e.g. "(SPEED > 5) & (ACC_ACTIVE == 0)"')
 @click.option("--out", type=click.Path(dir_okay=False), help="the CSV file, else stdout")
 @friendly
-def dump(target, root, n, seed, segments, download, src, dbc_specs, msg, event, fields, path, withs, max_age, where,
-         out):
+def dump(target, root, n, seed, segments, download, src, dbc_specs, msg, event, fields, path, raw, bits, withs,
+         max_age, where, out):
   """the rows of a message or an event, as CSV"""
   overrides, picks = parse_dbc(dbc_specs)
-  query, signals = _query(msg, event, fields, path, src, _one_pick(picks), picks_columns=True)
+  query, signals = _query(msg, event, fields, path, src, _one_pick(picks), picks_columns=True, raw=raw, bits=bits,
+                          dbc_given=bool(dbc_specs))
   query, _ = _joining(query, withs, max_age)
   tabs = tables(open_target(target, root, n, seed, segments, overrides, download), query)
   if where:
@@ -360,15 +401,20 @@ def dump(target, root, n, seed, segments, download, src, dbc_specs, msg, event, 
 @click.option("--event", help="an openpilot event, e.g. carState")
 @click.option("--field", "fields", multiple=True, help="with --event, its fields (repeatable)")
 @click.option("--path", help="for --event: '*' or steps a/b[1]")
+@click.option("--raw", is_flag=True, help="with --msg ADDRESS: each frame's bytes in hex (the first 8), no DBC")
+@click.option("--bits", multiple=True,
+              help="repeatable, with --msg ADDRESS: NAME=START|SIZE@ORDER+ [(FACTOR,OFFSET)], an ad hoc signal in DBC "
+                   "notation (ORDER 1 Intel, 0 Motorola; - for signed), no DBC needed, e.g. B1=15|8@0+")
 @with_options
 @click.option("--where", required=True, help='the condition, e.g. "STOPPING == 1"')
 @click.option("--out", type=click.Path(dir_okay=False), help="the CSV file, else stdout")
 @friendly
-def runs(target, root, n, seed, segments, download, src, dbc_specs, msg, event, fields, path, withs, max_age, where,
-         out):
+def runs(target, root, n, seed, segments, download, src, dbc_specs, msg, event, fields, path, raw, bits, withs,
+         max_age, where, out):
   """the stretches of consecutive rows where a condition holds, as CSV"""
   overrides, picks = parse_dbc(dbc_specs)
-  query, _ = _query(msg, event, fields, path, src, _one_pick(picks), picks_columns=False)
+  query, _ = _query(msg, event, fields, path, src, _one_pick(picks), picks_columns=False, raw=raw, bits=bits,
+                    dbc_given=bool(dbc_specs))
   query, _ = _joining(query, withs, max_age)
   t = open_target(target, root, n, seed, segments, overrides, download)
   tabs = [tab.where(where).runs() for tab in tables(t, query)]
