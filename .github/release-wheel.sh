@@ -1,5 +1,5 @@
 #!/bin/bash
-# One platform's wheel, for .github/workflows/workflow.yml: the reader built against openpilot $OPENPILOT_REF, with
+# One platform's wheel, for .github/workflows/wheels.yml: the reader built against openpilot $OPENPILOT_REF, with
 # that release's opendbc bundled, packed into a py3-none-<platform> wheel in dist/. Then installed in a fresh venv,
 # away from this checkout and with no openpilot checkout at all, and tried on a public commaCarSegments segment.
 #
