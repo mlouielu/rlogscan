@@ -23,14 +23,15 @@ def test_info_says_whether_the_reader_is_up_to_date(monkeypatch):
 
 
 @pytest.mark.parametrize("shipped", [False, True])
-def test_a_shipped_reader_is_not_out_of_date_for_another_cereal(monkeypatch, shipped):
-  """one built here is tied to its checkout's cereal; the one a wheel ships reads logs of any openpilot"""
+def test_the_prebuilt_reader_is_not_out_of_date_for_another_cereal(monkeypatch, shipped):
+  """one built here is tied to its checkout's cereal; the prebuilt one from PyPI reads logs of any openpilot"""
   monkeypatch.setattr(reader, "SHIPPED", shipped)
   monkeypatch.setattr(env, "cereal_hash", lambda: "f" * 64)  # as after a pull that changed cereal
   result = info()
   if shipped:
     assert reader.stale() == [] and result.exit_code == 0, result.output
-    assert "up to date; the checkout's cereal isn't" in result.output and "shipped with rlogscan" in result.output
+    assert "up to date; the checkout's cereal isn't" in result.output
+    assert "prebuilt, from the PyPI wheel" in result.output
   else:
     assert reader.stale() == [reader.cereal_differs()] and result.exit_code == 1, result.output
     assert "out of date: cereal changed since the reader was built" in result.output

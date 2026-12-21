@@ -15,7 +15,7 @@
 //   rlog_cereal_hash  the hash of the cereal C++ this was built from (RLOGSCAN_CEREAL_HASH, set by rlogscan build)
 //   rlog_source_hash  the hash of csrc/ it was built from (RLOGSCAN_SOURCE_HASH, set by rlogscan build)
 //   rlog_built_from   the openpilot it was built against, as git describes it (RLOGSCAN_BUILT_FROM)
-//   rlog_shipped  1 for the reader a wheel ships, built against an openpilot release; 0 for one built locally
+//   rlog_shipped  1 for the prebuilt reader in the PyPI wheels, compiled against an openpilot release; 0 otherwise
 //   rlog_fast     reads from words on or off
 //   rlog_abi      the version of these signatures
 //

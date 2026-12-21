@@ -27,7 +27,7 @@ uv venv -q --python 3.12 "$WORK/try"
 uv pip install -q --python "$WORK/try" dist/*.whl
 cd "$WORK"
 try/bin/rlogscan info | tee info.txt
-grep -q "shipped with rlogscan, against openpilot $OPENPILOT_REF:" info.txt
+grep -q "prebuilt, from the PyPI wheel, against openpilot $OPENPILOT_REF:" info.txt
 try/bin/rlogscan ccs download ffb6de6f9b0bfadf/0000000a--5aa760d83e/20 --root "$WORK/ccs"
 try/bin/rlogscan check "$WORK/ccs/segments/ffb6de6f9b0bfadf/0000000a--5aa760d83e/20/rlog.zst" --msg CRZ_INFO --src 0 \
   | tee check.txt
