@@ -25,9 +25,16 @@ For *using* rlogscan, see `skills/rlogscan/SKILL.md` and the README. This file i
 - `rlogscan/stopgo.py`: stops from carState and their chain of milestones (`describe`); a brand's rows and
   milestones are data in `BRAND_ROWS` and `BRAND_MILESTONES`. `rlogscan/cards.py`: the stopgo page, a card per stop.
 - `rlogscan/cli.py`: the click CLI. Each command is a thin layer over the Python API.
-- `docs/`: the user docs, Markdown pages built by Sphinx (MyST, Furo) and published to GitHub Pages from main. The
-  README keeps only the essentials and links there. Outputs shown in the docs are real, from the public segment
-  `ffb6de6f9b0bfadf/0000000a--5aa760d83e/20` against upstream openpilot: rerun them when a command's output changes.
+- `docs/`: the user docs, Markdown pages built by Sphinx (MyST, Furo) and published to GitHub Pages from main.
+  `docs/api.md` is the API reference, by autodoc from the docstrings. The README keeps only the essentials and links
+  there. Outputs shown in the docs are real, from the public segment `ffb6de6f9b0bfadf/0000000a--5aa760d83e/20`
+  against upstream openpilot: rerun them when a command's output changes.
+- `bench/vs_logreader.py`: LogReader (and CANParser) against rlogscan, timed and checked to agree; the README's
+  benchmark table is its output on 100 CX-5 segments.
+- `.github/workflows/`: `test.yml` (the tests and ruff against upstream openpilot master), `docs.yml` (the docs, to
+  Pages from main) and `workflow.yml` (the PyPI release: a wheel per platform by `.github/release-wheel.sh`, each
+  tried in a fresh venv; published by trusted publishing on a `v*` tag). PyPI's trusted publisher names
+  `workflow.yml` and the `pypi` environment: don't rename either.
 
 ## Build and test
 
@@ -36,7 +43,16 @@ uv run rlogscan build                             # the reader; rerun after cere
 uv sync --group test
 RLOGSCAN_CCS=<dir> .venv/bin/python -m pytest     # downloads the CCS segments the tests use, once
 $OPENPILOT_ROOT/.venv/bin/ruff check .            # indent 2, line length 120
+uv sync --group docs && .venv/bin/sphinx-build -W docs docs/_build   # the docs, warnings as errors
 ```
+
+## Release
+
+1. Bump `version` in `pyproject.toml` (and `rlogscan/__init__.py`'s `__version__`), merge develop into main.
+2. Push main, and wait for `workflow.yml` to build and try every wheel.
+3. Tag `v<version>` on main and push the tag: the same workflow publishes to PyPI. A version is never reusable.
+
+To ship a reader against a newer openpilot release, change `OPENPILOT_REF` in `workflow.yml`.
 
 ## Rules
 
@@ -50,8 +66,14 @@ $OPENPILOT_ROOT/.venv/bin/ruff check .            # indent 2, line length 120
   `~/.cache`.
 - **No option is silently ignored:** an option that doesn't apply to a query is a usage error. Errors the user
   can fix are one line (`friendly` in cli.py), never a traceback.
-- **Dependencies:** runtime ones go in `[project]`, test-only ones in the `test` dependency group. `uv.lock` is
-  committed.
+- **Dependencies:** runtime ones go in `[project]`, test-only ones in the `test` dependency group, the docs' in
+  `docs`. `uv.lock` is committed.
+- **Every public class and function has a docstring:** autodoc leaves undocumented ones out of the API reference.
+  Docstrings are reStructuredText there: quote `|` and a word ending in `_` as code (double backticks).
+- **The README is read on GitHub and PyPI:**
+  - Its links are absolute (to the docs site or GitHub).
+  - Its code blocks stay within 80 characters a line; wrap commands with `\`.
+  - The outputs it shows are real: run the commands with the wheel as pip installs it, with no checkout.
 - **Git flow, done by hand:**
   - Branches are `main`, `develop` and `feature/<name>` off develop.
   - Merge with `git merge --no-ff`, then delete the feature branch.
