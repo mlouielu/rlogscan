@@ -37,8 +37,8 @@ Have an openpilot checkout already, a fork or a built one? Clone rlogscan into i
 
 ## Build and install
 
-From PyPI, for Linux (x86_64, aarch64) and macOS (arm64). The wheel ships a reader built against openpilot v1.0;
-the openpilot checkout is still needed, for its opendbc:
+From PyPI, for Linux (x86_64, aarch64) and macOS (arm64). The wheel includes a prebuilt reader, compiled against
+openpilot v1.0, so nothing is compiled on install. An openpilot checkout is still needed, for its opendbc:
 
 ```sh
 pip install rlogscan
@@ -65,8 +65,8 @@ A clone finds openpilot in the directories above it; anywhere else, set `OPENPIL
 
 ## When to rebuild
 
-The reader a wheel ships reads logs of any openpilot version. Rebuild it (`rlogscan build`) only to read fields a
-newer or forked cereal adds; `rlogscan info` says when the checkout's cereal differs.
+The prebuilt reader from PyPI reads logs of any openpilot version. Rebuild it (`rlogscan build`) only to read fields
+that a newer or forked cereal adds; `rlogscan info` says when the checkout's cereal differs.
 
 A reader built from a clone: rerun `uv run rlogscan build` when openpilot's cereal schema changes, or rlogscan's
 reader in `rlogscan/csrc/` does. Every command then warns `... changed since the reader was built: run rlogscan

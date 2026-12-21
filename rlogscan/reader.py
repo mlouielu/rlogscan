@@ -67,7 +67,7 @@ def _built(name: str, restype, default):
 BUILT_CEREAL_HASH = native.rlog_cereal_hash().decode()
 BUILT_SOURCE_HASH = _built("rlog_source_hash", ct.c_char_p, "unknown")
 BUILT_FROM = _built("rlog_built_from", ct.c_char_p, "unknown")  # the openpilot it was built against, git describe's
-SHIPPED = bool(_built("rlog_shipped", ct.c_int, 0))  # the reader a wheel ships, built against an openpilot release
+SHIPPED = bool(_built("rlog_shipped", ct.c_int, 0))  # the prebuilt reader of the PyPI wheels
 
 
 def read_words(on: bool) -> bool:
@@ -89,7 +89,8 @@ def cereal_differs() -> str | None:
 
 def stale() -> list[str]:
   """why the build is out of date: its source changed since, or the checkout's cereal did for a reader built from
-  that checkout. A shipped reader reads logs of any openpilot: a newer cereal only adds fields it can't name"""
+  that checkout. The prebuilt reader from PyPI reads logs of any openpilot: a newer cereal only adds fields it can't
+  name"""
   why = []
   source = env.reader_source_hash()
   if source != BUILT_SOURCE_HASH:

@@ -8,8 +8,9 @@ For *using* rlogscan, see `skills/rlogscan/SKILL.md` and the README. This file i
   - `rlog_abi()` must match `ABI` in `rlogscan/reader.py`. Bump both together when the ABI changes.
   - `rlogscan build` (`rlogscan/build.py`) compiles it into `rlogscan/_rlog_capnp.so`, with the hashes of the cereal
     C++ and of `csrc/` it was built from, and the openpilot it was built against: a reader built here warns when either
-    hash changes, and `rlogscan info` exits 1. The wheels ship one built against an openpilot release (`--shipped`,
-    by `.github/workflows/workflow.yml`), which warns only when its source changed.
+    hash changes, and `rlogscan info` exits 1. The PyPI wheels include a prebuilt reader,
+    compiled against an openpilot release (`--shipped`, by `.github/workflows/workflow.yml`), which warns only when
+    its source changed.
 - `rlogscan/reader.py`: `Log` (span, get, text, can), and `Frames`.
 - `rlogscan/decode.py`: DBC loading, cached by the sha256 of the text, and numpy decoding with opendbc's bit
   semantics. Also the checksum and counter checks.

@@ -5,8 +5,8 @@ built against, as git describes it.
 
   rlogscan build [--cxx clang++] [--gen-cereal]
 
-A wheel ships a reader built against an openpilot release (shipped=True): it reads logs of any version, and a
-checkout's newer cereal is no reason to rebuild unless its new fields are wanted.
+The PyPI wheels include a prebuilt reader, compiled against an openpilot release (shipped=True). It reads logs of
+any version: a checkout's newer cereal is a reason to rebuild only when its new fields are wanted.
 
 A checkout that hasn't been built has no generated C++: it is generated first with capnproto's capnpc, as openpilot's
 scons does (--gen-cereal regenerates it anyway). The reader is written next to the old one and renamed over it, so a

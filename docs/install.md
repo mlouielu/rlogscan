@@ -22,10 +22,10 @@ export OPENPILOT_ROOT=~/openpilot
 rlogscan info
 ```
 
-The wheel ships the reader, built against openpilot v1.0's cereal, so nothing is compiled. It reads logs of any
-openpilot version; fields added after v1.0, by a newer openpilot or a fork, need `rlogscan build`, which rebuilds it
-against the checkout in about 5 s. Reading events (`rlogscan.reader.Log`) needs no checkout at all; decoding CAN
-does, for its opendbc.
+The wheel includes a prebuilt reader, compiled against openpilot v1.0's cereal, so nothing is compiled on install.
+It reads logs of any openpilot version. Fields added after v1.0, by a newer openpilot or a fork, need `rlogscan
+build`, which rebuilds it against the checkout in about 5 s. Reading events (`rlogscan.reader.Log`) needs no
+checkout at all; decoding CAN does, for its opendbc.
 
 ## From a clone
 
@@ -60,7 +60,7 @@ the same venv.
 
 ## When to rebuild
 
-The reader a wheel ships never goes out of date: it reads logs of any openpilot. `rlogscan build` replaces it with
+The prebuilt reader from PyPI never goes out of date: it reads logs of any openpilot. `rlogscan build` replaces it with
 one built against the checkout, to read the fields that checkout's cereal adds; `rlogscan info` says when its cereal
 differs.
 
