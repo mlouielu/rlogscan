@@ -63,6 +63,43 @@ rate src 0: 100.0 Hz, longest gap 0.021 s (`79fa7249f986c2bd/00000011--0975939e0
 DBC mazda_2017 (52d591be2ea6), opendbc 66b4002800e3, 1 segments
 ```
 
+## commaCarSegments
+
+[commaCarSegments](https://huggingface.co/datasets/commaai/commaCarSegments) is comma's public dataset of openpilot
+logs by car: 188,883 one-minute segments of 188 platforms from 28 brands, recorded by 5,146 devices. A Toyota RAV4
+alone has 11,575 segments. Each segment's rlog holds the car's CAN on every bus, so it is where to check what a
+message does, how healthy its checksums and counters are, or what a DBC change reads, across many cars of one model.
+
+rlogscan reads its index from Hugging Face, checked once a day, and downloads only what you ask for, into the folder
+`--root` (or `RLOGSCAN_CCS`) names; there is no default. What a platform holds, and how much of it you have:
+
+```
+rlogscan ccs list cx5 --root ~/ccs
+
+platform        segments  routes  dongles  downloaded
+--------------  --------  ------  -------  ----------
+MAZDA_CX5              4       3        1           0
+MAZDA_CX5_2022     3,096   1,609       85           1
+```
+
+`--size` asks Hugging Face for the file sizes, downloading nothing:
+
+```
+rlogscan ccs show MAZDA_CX5_2022 --size --root ~/ccs
+
+MAZDA_CX5_2022
+  index          3,096 segments, 1,609 routes, 85 dongles
+  downloaded     1 segment, 1.4 MB
+  logged         1 min 0 s, 6,600 events, 313,815 CAN frames
+  download size  4.19 GB, 4.19 GB of it not yet here
+```
+
+A `ccs:PLATFORM` target, as in the quick start, works with every command: `--n 200 --seed 0` samples segments, the
+missing ones are downloaded first, and the segments are read in parallel. `rlogscan ccs download` fetches a sample
+ahead, and `CarSegments("MAZDA_CX5_2022").map(fn)` runs any Python over each segment. Segment names
+(`dongle/route/segment`) are public, so results can cite them. More in
+[commaCarSegments](https://mlouielu.github.io/rlogscan/ccs.html).
+
 ## Install
 
 From PyPI, for Linux (x86_64, aarch64) and macOS (arm64), with Python 3.12 or newer. The wheel bundles what rlogscan
