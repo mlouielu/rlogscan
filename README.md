@@ -12,8 +12,8 @@ from the command line or Python.
 pip install rlogscan
 ```
 
-`dump` downloads one public commaCarSegments segment of a car (`--n 1 --seed 0`, the same one every time) into
-`~/ccs`, decodes a CAN message through the car's own DBC, and prints its rows as CSV.
+Each command downloads one public commaCarSegments segment of a car (`--n 1 --seed 0`, the same one every time)
+into `~/ccs` and decodes a CAN message through the car's own DBC. `dump` prints its rows as CSV.
 
 One signal, a Toyota RAV4's steering angle:
 
@@ -39,18 +39,27 @@ segment,t,src,DI_vehicleSpeed,DI_uiSpeed
 56ea5385020f367a/000000a5--647c7d2e45/12,31748.55203,0,41.52,26
 ```
 
-Every signal, a Mazda CX-5's engine data:
+Every signal, summarised by `check`: a Mazda CX-5's engine data, its rate, checksums, counters and each signal's
+range and values:
 
 ```
-rlogscan dump ccs:MAZDA_CX5_2022 --msg ENGINE_DATA --src 0 --n 1 --seed 0 --root ~/ccs | head -4
+rlogscan check ccs:MAZDA_CX5_2022 --msg ENGINE_DATA --src 0 --n 1 --seed 0 --root ~/ccs
 
-segment,t,src,CHKSUM,RPM,SPEED,PEDAL_GAS
-79fa7249f986c2bd/00000011--0975939e0a/9,571.3146349,0,41,2386.75,116.64,0
-79fa7249f986c2bd/00000011--0975939e0a/9,571.3146349,0,57,2384.75,116.49,0
-79fa7249f986c2bd/00000011--0975939e0a/9,571.3345679,0,57,2384.75,116.49,0
+**ENGINE_DATA** on MAZDA_CX5_2022: 1 of 1 segments, 5998 frames (src 0)
+
+checksum ok n/a, counter continuous n/a
+
+rate src 0: 100.0 Hz, longest gap 0.021 s (`79fa7249f986c2bd/00000011--0975939e0a/9`)
+
+| signal | min | max | changes in | values |
+|---|---|---|---|---|
+| CHKSUM | 0 | 255 | 100.00 % | many |
+| RPM | 2324.75 | 2416.75 | 100.00 % | 2324.75, 2326.75, 2328.75, 2330.75, 2332.75, 2334.75, 2336.75, 2338.75, ... |
+| SPEED | 113.45 | 117.4 | 100.00 % | many |
+| PEDAL_GAS | 0 | 0 | 0.00 % | 0 |
+
+DBC mazda_2017 (52d591be2ea6), opendbc 66b4002800e3, 1 segments
 ```
-
-`rlogscan check` summarises a message instead: its rate, gaps, checksums, counters, and each signal's range.
 
 ## Install
 
