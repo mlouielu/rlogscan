@@ -4,7 +4,7 @@ import pytest
 
 from rlogscan import ccs, env
 from rlogscan.dbcs import car_params
-from rlogscan.decode import decode, load_dbc
+from rlogscan.decode import dbc_text, decode, load_dbc, value_names
 from rlogscan.reader import ALL, Log
 from rlogscan.route import Route, segment_key
 from rlogscan.table import concat
@@ -208,3 +208,57 @@ def test_raw_and_bits_are_by_address_and_need_frames():
     r.bits(0x7FF, {"B0": "7|8@0+"})
   tab = r.bits(0x21D, {"B0": "7|8@0+"})  # every src it is on: the camera's, and openpilot's echo of it
   assert set(np.unique(tab["src"]).tolist()) == {2, 128} and tab.meta["message"] == "0x21d" and tab.meta["dbc"] == []
+
+
+def as_dict(dbc_name, names):
+  """messages of an opendbc DBC as an inline DBC dict: each signal in --bits notation, and their value names"""
+  dbc, values = load_dbc(dbc_name), value_names(dbc_name)
+  out = {}
+  for name in names:
+    m = dbc.name_to_msg[name]
+    sign = {n: "-" if s.is_signed else "+" for n, s in m.sigs.items()}
+    sigs = {n: f"{s.start_bit}|{s.size}@{int(s.is_little_endian)}{sign[n]} ({s.factor!r},{s.offset!r})"
+            for n, s in m.sigs.items()}
+    out[name] = {"address": m.address, "size": m.size, "signals": sigs,
+                 "values": {n: v for (a, n), v in values.items() if a == m.address}}
+  return out
+
+
+def test_a_dbc_given_as_text_or_a_dict_decodes_as_the_file_does():
+  """inline DBCs: the car's own DBC as text (the same sha256 as the file), and its messages as a dict, with value
+  names; each decoded as the file decodes"""
+  r = Route([ccs.fetch(MAZDA)])
+  names = ["ENGINE_DATA", "WHEEL_SPEEDS", "CRZ_CTRL", "STEER"]
+  text = dbc_text("mazda_2017")[2].decode()
+  by_text = Route([ccs.fetch(MAZDA)], dbc={"pt": text})
+  by_dict = Route([ccs.fetch(MAZDA)], dbc={"pt": as_dict("mazda_2017", names)})
+  for name in names:
+    want = r.msg(name, src=0)
+    for other in (by_text, by_dict):
+      got = other.msg(name, src=0)
+      for k in want.names:
+        np.testing.assert_array_equal(got[k], want[k], err_msg=f"{name}.{k}")
+  sha256 = [t.msg("ENGINE_DATA", src=0).meta["dbc"][0]["sha256"] for t in (by_text, r)]
+  assert sha256[0] == sha256[1]  # the same text as the file
+  source = by_dict.msg("CRZ_CTRL", src=0).meta["dbc"][0]
+  assert source["name"].startswith("inline_") and source["file"].startswith("inline:")
+  assert source["why"] == "override pt"
+  crz = load_dbc("mazda_2017").name_to_msg["CRZ_CTRL"].address
+  assert value_names(source["file"]) == {k: v for k, v in value_names("mazda_2017").items() if k[0] == crz}
+
+
+def test_a_dict_dbc_defines_what_no_dbc_does():
+  cam = {"CAM_TSR_OBJECT": {"address": 0x21D, "signals": {"N": "15|8@0+"}}}
+  r = Route([ccs.fetch(MAZDA)], dbc={2: cam})  # by bus: one dict, or a list of them
+  tab = r.msg("CAM_TSR_OBJECT", src=2)
+  np.testing.assert_array_equal(tab["N"], Route([ccs.fetch(MAZDA)]).bits(0x21D, {"N": "15|8@0+"}, 2)["N"])
+
+
+@pytest.mark.parametrize("dbc, error", [
+  ({"X": {"signals": {"A": "7|8@0+"}}}, "a message is NAME"),
+  ({"X": {"address": 1}}, "give its signals"),
+  ({"X": {"address": 1, "signals": {"A": "7|8"}}}, "X.A=7|8: give NAME=START|SIZE@ORDER+"),
+])
+def test_a_bad_dict_dbc_fails(dbc, error):
+  with pytest.raises(ValueError, match=error.replace("|", r"\|")):
+    Route([ccs.fetch(MAZDA)], dbc={"pt": dbc}).msg("X")
