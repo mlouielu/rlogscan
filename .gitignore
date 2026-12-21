@@ -7,3 +7,4 @@ dist/
 .ruff_cache/
 DESIGN.md
 docs/_build/
+rlogscan/_vendor/

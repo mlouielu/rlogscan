@@ -50,10 +50,10 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools]
 packages = ["rlogscan"]
 
-# the reader's source, for rlogscan build; the reader itself, built by the release workflow, goes in wheels only
-# (MANIFEST.in keeps it out of the sdist)
+# the reader's source, for rlogscan build. The prebuilt reader and the bundled opendbc, which the release workflow
+# makes, go in wheels only (MANIFEST.in keeps them out of the sdist)
 [tool.setuptools.package-data]
-rlogscan = ["csrc/*.cc", "_rlog_capnp.so"]
+rlogscan = ["csrc/*.cc", "_rlog_capnp.so", "_vendor/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

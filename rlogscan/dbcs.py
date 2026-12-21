@@ -39,7 +39,7 @@ class Selection:
   platform: str | None = None     # the platform it migrates to
   flags: int | None = None        # the CarParams flags the port was asked with
   car_params_from: str | None = None  # the segment whose carParams were used, when not the log's own
-  opendbc_commit: str | None = field(default_factory=lambda: env.git_commit(env.opendbc_root()))
+  opendbc_commit: str | None = field(default_factory=env.opendbc_commit)
 
   def for_src(self, src: int) -> list[Source]:
     """a src's DBCs: its bus's, and for openpilot's sent (128 + bus) and rejected (192 + bus) echoes also the echoed

@@ -12,7 +12,9 @@ A checkout that hasn't been built has no generated C++: it is generated first wi
 scons does (--gen-cereal regenerates it anyway). The reader is written next to the old one and renamed over it, so a
 process still using the old one keeps it.
 """
+import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -35,8 +37,27 @@ def gen_cereal(capnproto, echo=print):
   subprocess.run(cmd, check=True, env={**os.environ, "PATH": f"{capnproto.BIN_DIR}:{os.environ.get('PATH', '')}"})
 
 
+def bundle_opendbc(echo=print) -> Path:
+  """the checkout's opendbc into _vendor/, for the PyPI wheel: its Python and DBCs, without its tests or the safety
+  firmware's C, with its license, and opendbc.json saying which openpilot and opendbc commit it is"""
+  src = env.openpilot_root() / "opendbc_repo"
+  dst = env.VENDOR / "opendbc"
+  shutil.rmtree(env.VENDOR, ignore_errors=True)
+  def skip(_, names):
+    return [n for n in names
+            if n in ("tests", "__pycache__", "testing.py") or n.endswith((".h", ".c", ".cc", ".o", ".so"))]
+
+  shutil.copytree(src / "opendbc", dst, ignore=skip)
+  shutil.copy(src / "LICENSE", dst / "LICENSE")
+  made = {"openpilot": env.describe(env.openpilot_root()), "opendbc": env.git_commit(src)}
+  (env.VENDOR / "opendbc.json").write_text(json.dumps(made) + "\n")
+  echo(f"bundled {dst}: openpilot {made['openpilot']}'s opendbc, {(made['opendbc'] or 'unknown')[:12]}")
+  return dst
+
+
 def build(cxx: str = "g++", regen: bool = False, echo=print, shipped: bool = False) -> str:
-  """the reader, built; the hash of the cereal C++ it was built from. RuntimeError when it can't be"""
+  """the reader, built; the hash of the cereal C++ it was built from. RuntimeError when it can't be. shipped: the
+  prebuilt reader for the PyPI wheel, with the checkout's opendbc bundled beside it"""
   try:
     import capnproto
   except ImportError:
@@ -58,4 +79,6 @@ def build(cxx: str = "g++", regen: bool = False, echo=print, shipped: bool = Fal
     os.replace(tmp, OUT)
   finally:
     tmp.unlink(missing_ok=True)
+  if shipped:
+    bundle_opendbc(echo)
   return cereal_hash

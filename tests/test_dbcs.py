@@ -43,7 +43,7 @@ def test_from_carparams(segment, log):
   assert (sel.fingerprint, sel.platform) == (fingerprint, segment.platform)  # old names migrate
   assert names(sel) == expect
   assert all(s.why.startswith(f"carParams {segment.platform} ") for v in sel.buses.values() for s in v)
-  assert sel.opendbc_commit == env.git_commit(env.opendbc_root())
+  assert sel.opendbc_commit == env.opendbc_commit() == env.git_commit(env.opendbc_root())
 
 
 def test_echoes_take_the_echoed_bus(segment, log):
