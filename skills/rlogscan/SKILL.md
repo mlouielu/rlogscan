@@ -6,17 +6,21 @@ description: Read openpilot rlogs at scale with rlogscan - CAN messages decoded 
 # rlogscan
 
 rlogscan decodes rlogs fast: a 60 s segment's CAN in tens of milliseconds, a platform's 3000 CCS segments in
-about 15 s. It decodes with the checkout's own opendbc, so its values match openpilot's CANParser bit for bit.
+about 15 s. It decodes with opendbc, an openpilot checkout's or the one its wheel bundles, so its values match
+openpilot's CANParser bit for bit.
 `rlogscan <command> --help` and the repo's README are the reference. This file covers which tool to use, and the
 traps.
 
 ## Setup facts
 
-- Run it from its own venv: `<rlogscan>/.venv/bin/rlogscan` and `<rlogscan>/.venv/bin/python`. openpilot's venv
-  can't decode (its pycapnp is too old).
-- `rlogscan info` says whether the reader is up to date with the checkout; if not, `rlogscan build` (about 5 s).
-- It finds openpilot through `OPENPILOT_ROOT`, or a parent directory holding `openpilot/` and `opendbc_repo/`.
-  `rlogscan info` shows which checkout it found, and exits 1 if the reader needs a rebuild after a cereal change.
+- Installed with `pip install rlogscan` (Linux x86_64/aarch64, macOS arm64), it needs nothing else: the wheel
+  bundles a prebuilt reader and opendbc, both from openpilot v1.0. Install it in its own venv, never openpilot's:
+  it needs pycapnp >= 2.3, and openpilot pins an older one. From a clone, run `<rlogscan>/.venv/bin/rlogscan`.
+- To decode with a fork's or a newer openpilot (its extra DBC signals and car ports), point it at the checkout:
+  `OPENPILOT_ROOT`, or `rlogscan.set_openpilot(path)` in Python before the first decode (opendbc is imported once
+  per process). A clone inside a checkout finds it on its own. A wrong `OPENPILOT_ROOT` is an error.
+- `rlogscan info` says which reader and which opendbc are in use, and whether the reader is up to date. Fields a
+  checkout's cereal adds after v1.0 need `rlogscan build` (about 5 s, git and a C++17 compiler).
 - CCS needs a download directory: `--root DIR`, or `RLOGSCAN_CCS`. There is no default.
   - The directory holds `segments/<dongle>/<route>/<segment>/rlog.zst`, plus `database.json`.
   - For a read-only copy of the dataset, make a writable root whose `segments` symlinks to the copy.
@@ -54,8 +58,9 @@ TARGET is any of these:
 - **The same address defined differently in two DBCs** (Mazda's 0x361) is an error until you pick one with a
   bare `--dbc mazda_radar`. A bare name picks among the selected DBCs: where the port selects no radar DBC (upstream
   opendbc's Mazda), add it by bus first, `--dbc 0=mazda_2017 --dbc 0=mazda_radar`.
-- **Signals come from the checkout's DBCs:** a fork's extra signals are missing on upstream openpilot, and a query of
-  one fails listing the signals there are. `stopgo` drops the rows it can't fill and names them in the page's notes.
+- **Signals come from the opendbc in use:** the bundled one is upstream openpilot v1.0's, so a fork's extra signals
+  are missing until it is pointed at the fork, and a query of one fails listing the signals there are. `stopgo`
+  drops the rows it can't fill and names them in the page's notes.
 - **To test a DBC change,** override the DBC's role: `--dbc pt=/path/to/branch/mazda_2017.dbc`. The other roles
   still come from carParams. The role names are the port's (pt, radar, ...).
   - With no carParams (a lone short segment), override by bus: `--dbc 0=mazda_2017`.
