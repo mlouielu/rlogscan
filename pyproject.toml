@@ -7,7 +7,18 @@ license = "BSD-3-Clause-Clear"
 license-files = ["LICENSE"]
 authors = [{name = "Louie Lu", email = "git@louie.lu"}]
 requires-python = ">= 3.12"
-# opendbc and cereal come from the openpilot checkout (OPENPILOT_ROOT), not from here
+keywords = ["openpilot", "rlog", "can", "dbc", "opendbc", "commaCarSegments"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering",
+]
+# opendbc comes from the openpilot checkout (OPENPILOT_ROOT), not from here; wheels ship a reader built against an
+# openpilot release's cereal, and rlogscan build rebuilds it against the checkout's
 dependencies = [
   "click >= 8.1",
   # building the reader (rlogscan build): capnproto's capnpc, headers and libraries, as openpilot vendors them
@@ -23,6 +34,12 @@ dependencies = [
   "zstandard",
 ]
 
+[project.urls]
+Homepage = "https://github.com/mlouielu/rlogscan"
+Documentation = "https://mlouielu.github.io/rlogscan/"
+Source = "https://github.com/mlouielu/rlogscan"
+Issues = "https://github.com/mlouielu/rlogscan/issues"
+
 [project.scripts]
 rlogscan = "rlogscan.cli:main"
 
@@ -33,8 +50,10 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools]
 packages = ["rlogscan"]
 
+# the reader's source, for rlogscan build; the reader itself, built by the release workflow, goes in wheels only
+# (MANIFEST.in keeps it out of the sdist)
 [tool.setuptools.package-data]
-rlogscan = ["_rlog_capnp.so"]
+rlogscan = ["csrc/*.cc", "_rlog_capnp.so"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
