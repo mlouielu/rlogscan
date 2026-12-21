@@ -17,9 +17,13 @@ For *using* rlogscan, see `skills/rlogscan/SKILL.md` and the README. This file i
 - `rlogscan/reader.py`: `Log` (span, get, text, can), and `Frames`.
 - `rlogscan/decode.py`: DBC loading, cached by the sha256 of the text, and numpy decoding with opendbc's bit
   semantics. Also the checksum and counter checks.
+  - A DBC can be given inline, as text or a dict of messages (`inline_dbc`): held in memory as `inline:<sha256>`,
+    which `dbc_text` resolves as it does a name or a path. `bits_dbc` (`--bits`) is the one-message case.
+  - `raw`: a message's frames as bytes, no DBC.
 - `rlogscan/dbcs.py`: which DBCs decode which bus, from carParams through the car port's own CAN parsers, or from
   overrides.
-- `rlogscan/route.py`: `Segment` and `Route` (`msg`, `event`). `table.py`: `Table` (`where`, `runs`, `asof`).
+- `rlogscan/route.py`: `Segment` and `Route` (`msg`, `event`, and by address with no DBC, `raw` and `bits`). `table.py`:
+  `Table` (`where`, `runs`, `asof`).
 - `rlogscan/ccs.py`, `carsegments.py`: commaCarSegments download via huggingface_hub, `CarSegments`, `map`, `check`.
 - `rlogscan/plot.py`: the self-contained HTML timeline (panels of `Series`), used by `plot`.
 - `rlogscan/stopgo.py`: stops from carState and their chain of milestones (`describe`); a brand's rows and
@@ -68,6 +72,8 @@ To ship a reader against a newer openpilot release, change `OPENPILOT_REF` in `w
   can fix are one line (`friendly` in cli.py), never a traceback.
 - **Dependencies:** runtime ones go in `[project]`, test-only ones in the `test` dependency group, the docs' in
   `docs`. `uv.lock` is committed.
+- **A DBC is a name, a path, text or a dict, everywhere:** anything new that takes one goes through `dbcs._names` or
+  `decode.dbc_text`, so inline DBCs work there too.
 - **Every public class and function has a docstring:** autodoc leaves undocumented ones out of the API reference.
   Docstrings are reStructuredText there: quote `|` and a word ending in `_` as code (double backticks).
 - **The README is read on GitHub and PyPI:**

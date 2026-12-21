@@ -1,6 +1,6 @@
 ---
 name: rlogscan
-description: Read openpilot rlogs at scale with rlogscan - CAN messages decoded through the car's DBCs, any openpilot event by name, over a route or a platform's commaCarSegments (CCS). Use when checking what a CAN message or signal does in real drives, testing a DBC change against a fleet of segments, measuring checksum/counter health, finding when a condition holds (runs), or joining one message against another (e.g. a radar bit against the camera's latest frame).
+description: Read openpilot rlogs at scale with rlogscan - CAN messages decoded through the car's DBCs, any openpilot event by name, over a route or a platform's commaCarSegments (CCS). Use when checking what a CAN message or signal does in real drives, testing a DBC change against a fleet of segments, measuring checksum/counter health, finding when a condition holds (runs), joining one message against another (e.g. a radar bit against the camera's latest frame), or reading a message no DBC defines (raw bytes, ad hoc bit fields).
 ---
 
 # rlogscan
@@ -27,6 +27,10 @@ traps.
 - A `ccs:` target downloads the segments missing from the root first, and says so on stderr. Anything it
   downloads goes through that symlink, into the copy. Pass `--no-download` to read only the segments already
   there.
+- commaCarSegments is large: 188 platforms, up to 11,575 segments each, and a whole platform can be gigabytes
+  (MAZDA_CX5_2022 is 4.19 GB). Find the platform name with `rlogscan ccs list PATTERN`, check the size first with
+  `rlogscan ccs show PLATFORM --size` (it downloads nothing), and sample with `--n 200 --seed 0` unless all of it
+  is needed.
 
 ## Which tool
 
@@ -56,6 +60,9 @@ TARGET is any of these:
   `--src`, a message comes from every src. On most cars the stock camera's copy is on bus 2 and the car's on bus 0.
 - **--where:** numpy over the columns by name. Combine with `&` and `|`, and parenthesize each comparison:
   `"(SPEED > 5) & (ACC_ACTIVE == 0)"`. `and` and `or` fail. `np` is available.
+- **--raw and --bits** read by address (`--msg 0x21d`), never a name, and only a frame's first 8 bytes. They work
+  on dump and runs, not check or compare, and `--dbc` and `--field` don't apply to them. `--bits` is DBC notation:
+  `START|SIZE@ORDER+`, ORDER 1 Intel or 0 Motorola, `-` for signed, optional `(FACTOR,OFFSET)`.
 - **The same address defined differently in two DBCs** (Mazda's 0x361) is an error until you pick one with a
   bare `--dbc mazda_radar`. A bare name picks among the selected DBCs: where the port selects no radar DBC (upstream
   opendbc's Mazda), add it by bus first, `--dbc 0=mazda_2017 --dbc 0=mazda_radar`.
