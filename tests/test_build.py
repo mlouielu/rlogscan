@@ -39,9 +39,10 @@ def test_the_prebuilt_reader_is_not_out_of_date_for_another_cereal(monkeypatch, 
 
 @pytest.mark.parametrize("shipped", [False, True])
 def test_build_compiles_in_its_hashes_and_origin(tmp_path, monkeypatch, shipped):
-  """into a scratch path: the reader this process loaded stays where it is"""
+  """into a scratch path: the reader this process loaded, and any opendbc bundled, stay where they are"""
   out = tmp_path / "_rlog_capnp.so"
   monkeypatch.setattr(build, "OUT", out)
+  monkeypatch.setattr(env, "VENDOR", tmp_path / "_vendor")
   result = CliRunner().invoke(main, ["build", *(["--shipped"] if shipped else [])])
   assert result.exit_code == 0, result.output
   assert f"built {out}" in result.stdout and not list(tmp_path.glob(".*"))  # renamed into place, nothing left over
@@ -52,3 +53,11 @@ def test_build_compiles_in_its_hashes_and_origin(tmp_path, monkeypatch, shipped)
   assert lib.rlog_source_hash().decode() == env.reader_source_hash()
   assert lib.rlog_built_from().decode() == env.describe(env.openpilot_root())
   assert lib.rlog_shipped() == int(shipped)
+  if shipped:  # opendbc bundled beside it: its Python and DBCs, without tests or the safety firmware's C
+    opendbc = tmp_path / "_vendor" / "opendbc"
+    assert (opendbc / "__init__.py").is_file() and (opendbc / "LICENSE").is_file()
+    assert list(opendbc.glob("dbc/*.dbc")) and not list(opendbc.rglob("tests")) and not list(opendbc.rglob("*.h"))
+    assert env.bundled() == {"openpilot": env.describe(env.openpilot_root()),
+                             "opendbc": env.git_commit(env.openpilot_root() / "opendbc_repo")}
+  else:
+    assert not (tmp_path / "_vendor").exists()

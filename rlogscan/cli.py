@@ -72,16 +72,23 @@ def info():
   click.echo(f"           {kind}, against openpilot {reader.BUILT_FROM}: cereal {reader.BUILT_CEREAL_HASH[:12]}, "
              f"source {reader.BUILT_SOURCE_HASH[:12]}")
   try:
-    root = env.openpilot_root()
-  except RuntimeError as e:
-    click.echo(f"openpilot: {e}: decoding CAN needs its opendbc")
+    root = env.checkout()
+  except RuntimeError as e:  # an OPENPILOT_ROOT that isn't a checkout
+    click.echo(f"openpilot: {e}")
     raise SystemExit(1) from None
-  click.echo(f"openpilot: {root} ({env.describe(root)})")
-  click.echo(f"opendbc:   {env.opendbc_root()} ({env.git_commit(env.opendbc_root()) or 'no git'})")
-  try:
-    click.echo(f"cereal:    {env.cereal_hash()[:12]} ({env.cereal_gen()})")
-  except OSError:
-    click.echo(f"cereal:    not generated in {env.cereal_gen()}")
+  if root is not None:
+    click.echo(f"openpilot: {root} ({env.describe(root)})")
+    click.echo(f"opendbc:   {env.opendbc_root()} ({env.opendbc_commit() or 'no git'})")
+    try:
+      click.echo(f"cereal:    {env.cereal_hash()[:12]} ({env.cereal_gen()})")
+    except OSError:
+      click.echo(f"cereal:    not generated in {env.cereal_gen()}")
+  elif (bundle := env.bundled()) is not None:
+    click.echo("openpilot: no checkout (OPENPILOT_ROOT for a fork's or a newer openpilot's opendbc)")
+    click.echo(f"opendbc:   bundled, openpilot {bundle['openpilot']}'s ({(bundle['opendbc'] or 'unknown')[:12]})")
+  else:
+    click.echo(f"openpilot: no checkout: {env.NO_OPENDBC}")
+    raise SystemExit(1)
   stale = reader.stale()
   for why in stale:
     click.echo(f"out of date: {why}")

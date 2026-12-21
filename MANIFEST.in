@@ -1,2 +1,4 @@
 # the reader is built per platform and goes in wheels only: an sdist builds its own with rlogscan build
 global-exclude *.so
+# so does opendbc, which the wheel bundles: an sdist reads with a checkout's
+prune rlogscan/_vendor
