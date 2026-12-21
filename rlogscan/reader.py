@@ -52,12 +52,22 @@ native.rlog_text.restype = ct.c_char_p
 native.rlog_fast.argtypes = [ct.c_int]
 native.rlog_fast.restype = ct.c_int
 
+
+
+def _built(name: str, restype, default):
+  """a fact the build compiled in, or default for a reader built before it was"""
+  if not hasattr(native, name):
+    return default
+  fn = getattr(native, name)
+  fn.argtypes, fn.restype = [], restype
+  v = fn()
+  return v.decode() if isinstance(v, bytes) else v
+
+
 BUILT_CEREAL_HASH = native.rlog_cereal_hash().decode()
-BUILT_SOURCE_HASH = "unknown"  # a build from before the source hash
-if hasattr(native, "rlog_source_hash"):
-  native.rlog_source_hash.argtypes = []
-  native.rlog_source_hash.restype = ct.c_char_p
-  BUILT_SOURCE_HASH = native.rlog_source_hash().decode()
+BUILT_SOURCE_HASH = _built("rlog_source_hash", ct.c_char_p, "unknown")
+BUILT_FROM = _built("rlog_built_from", ct.c_char_p, "unknown")  # the openpilot it was built against, git describe's
+SHIPPED = bool(_built("rlog_shipped", ct.c_int, 0))  # the reader a wheel ships, built against an openpilot release
 
 
 def read_words(on: bool) -> bool:
@@ -66,18 +76,26 @@ def read_words(on: bool) -> bool:
   return bool(native.rlog_fast(int(on)))
 
 
-def stale() -> list[str]:
-  """why the build is out of date: the checkout's cereal or the reader's source changed since; empty when current"""
-  why = []
+def cereal_differs() -> str | None:
+  """how the checkout's cereal differs from the reader's, or None when it doesn't or there's no checkout to compare"""
   try:
     now = env.cereal_hash()
-    if now != BUILT_CEREAL_HASH:
-      why.append(f"cereal changed since the reader was built ({BUILT_CEREAL_HASH[:12]} -> {now[:12]})")
-  except (RuntimeError, OSError) as e:
-    why.append(f"cannot check the reader's cereal: {e}")
+  except (RuntimeError, OSError):
+    return None
+  if now != BUILT_CEREAL_HASH:
+    return f"cereal changed since the reader was built ({BUILT_CEREAL_HASH[:12]} -> {now[:12]})"
+  return None
+
+
+def stale() -> list[str]:
+  """why the build is out of date: its source changed since, or the checkout's cereal did for a reader built from
+  that checkout. A shipped reader reads logs of any openpilot: a newer cereal only adds fields it can't name"""
+  why = []
   source = env.reader_source_hash()
-  if source is not None and source != BUILT_SOURCE_HASH:
+  if source != BUILT_SOURCE_HASH:
     why.append(f"the reader's source (csrc/) changed since it was built ({BUILT_SOURCE_HASH[:12]} -> {source[:12]})")
+  if not SHIPPED and (differs := cereal_differs()):
+    why.append(differs)
   return why
 
 

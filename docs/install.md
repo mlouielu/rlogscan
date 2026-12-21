@@ -2,14 +2,32 @@
 
 ## Prerequisites
 
-- Linux (x86_64 or aarch64), git, a C++17 compiler (`g++` or `clang++`)
-- Python 3.12 or newer and [uv](https://docs.astral.sh/uv/)
+- Linux (x86_64 or aarch64) or macOS (arm64), Python 3.12 or newer
+- For a build from a clone, or a rebuild: git, a C++17 compiler (`g++` or `clang++`) and
+  [uv](https://docs.astral.sh/uv/)
 - An [openpilot](https://github.com/commaai/openpilot) checkout with its `opendbc_repo` submodule. rlogscan reads
   with its cereal schema, DBCs and car ports, so a fork works too: see [Which openpilot](openpilot.md).
 - For commaCarSegments: network access to Hugging Face (no account needed) and a directory to download into. It
   has no default: set `RLOGSCAN_CCS` or pass `--root`.
 
-## Build
+## From PyPI
+
+```sh
+pip install rlogscan
+
+# where the openpilot checkout is: rlogscan decodes CAN with its opendbc
+export OPENPILOT_ROOT=~/openpilot
+
+# the reader, the checkout, and whether they match
+rlogscan info
+```
+
+The wheel ships the reader, built against openpilot v1.0's cereal, so nothing is compiled. It reads logs of any
+openpilot version; fields added after v1.0, by a newer openpilot or a fork, need `rlogscan build`, which rebuilds it
+against the checkout in about 5 s. Reading events (`rlogscan.reader.Log`) needs no checkout at all; decoding CAN
+does, for its opendbc.
+
+## From a clone
 
 rlogscan finds the openpilot checkout from `OPENPILOT_ROOT`, else the nearest directory above it that is one, so the
 simplest place for it is inside the checkout. Building compiles the reader (`rlogscan/_rlog_capnp.so`) from cereal's
@@ -42,17 +60,21 @@ the same venv.
 
 ## When to rebuild
 
-Run `uv run rlogscan build` again when:
+The reader a wheel ships never goes out of date: it reads logs of any openpilot. `rlogscan build` replaces it with
+one built against the checkout, to read the fields that checkout's cereal adds; `rlogscan info` says when its cereal
+differs.
+
+A reader built from a checkout is tied to it. Run `rlogscan build` again when:
 
 | You did | You'll see |
 |---|---|
 | Pulled or switched openpilot, and cereal's schema changed (`cereal/*.capnp`, opendbc's `car.capnp`) | every command warns `cereal changed since the reader was built (...): run rlogscan build` |
 | Pointed `OPENPILOT_ROOT` at another checkout with a different cereal | the same warning |
-| Pulled rlogscan, and its reader (`csrc/`) changed | `the reader's source (csrc/) changed since it was built (...): run rlogscan build`, or, when its interface changed, `ImportError: ... is from an older rlogscan: run rlogscan build` |
+| Pulled rlogscan, and its reader (`rlogscan/csrc/`) changed | `the reader's source (csrc/) changed since it was built (...): run rlogscan build`, or, when its interface changed, `ImportError: ... is from an older rlogscan: run rlogscan build` |
 | Cloned rlogscan fresh | `ImportError: ... is not built: run rlogscan build` |
 
 `rlogscan info` checks all of it: it names what is out of date and exits 1, or says `up to date`. The reader carries
-the hashes of the cereal C++ and the `csrc/` it was built from, and compares them with the checkout's.
+the hashes of the cereal C++ and the `rlogscan/csrc/` it was built from, and the openpilot it was built against.
 
 No rebuild is needed for DBC changes (DBCs are read at run time, and an edited one is re-read), or for changes to
 opendbc's Python or rlogscan's. One build serves one cereal: to use two checkouts side by side, use a git worktree

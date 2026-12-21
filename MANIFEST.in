@@ -1,0 +1,2 @@
+# the reader is built per platform and goes in wheels only: an sdist builds its own with rlogscan build
+global-exclude *.so
